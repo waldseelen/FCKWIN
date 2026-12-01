@@ -60,8 +60,9 @@ function Invoke-Performance {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message 'POWER: powercfg /hibernate off' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
-            & powercfg.exe /hibernate off 2>$null | Out-Null
-            Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings' -Name 'ShowHibernateOption' -Type 'DWord' -Value 0
+            Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/hibernate', 'off') | Out-Null
+            Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings' -Name 'ShowHibernateOption' -Type 'DWord' -Value 0 -LogFile $Context.LogFile -Silent:$Context.Silent
+            Write-FckLog -Level 'APPLY' -Message 'POWER: powercfg /hibernate off' -LogFile $Context.LogFile -Silent:$Context.Silent
         }
         $applied++
     }
@@ -70,15 +71,17 @@ function Invoke-Performance {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message 'POWER: Activate Ultimate Performance power plan' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
-            $existing = (& powercfg.exe /list 2>$null) | Select-String 'Ultimate Performance'
+            $listRes = Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/list')
+            $existing = $listRes.Lines | Select-String 'Ultimate Performance' | Select-Object -First 1
             if (-not $existing) {
-                $dup = & powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null
-                if ($dup -match '([0-9a-fA-F-]{36})') {
-                    & powercfg.exe /setactive $Matches[1] 2>$null | Out-Null
+                $dupRes = Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/duplicatescheme', 'e9a42b02-d5df-448d-aa00-03f14749eb61')
+                if ($dupRes.Output -match '([0-9a-fA-F-]{36})') {
+                    Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/setactive', $Matches[1]) | Out-Null
                 }
             } elseif ($existing.Line -match '([0-9a-fA-F-]{36})') {
-                & powercfg.exe /setactive $Matches[1] 2>$null | Out-Null
+                Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/setactive', $Matches[1]) | Out-Null
             }
+            Write-FckLog -Level 'APPLY' -Message 'POWER: Ultimate Performance power plan activated' -LogFile $Context.LogFile -Silent:$Context.Silent
         }
         $applied++
     }
@@ -87,8 +90,9 @@ function Invoke-Performance {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message 'NTFS: fsutil disablelastaccess=1 & 8dot3name=1' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
-            & fsutil.exe behavior set disablelastaccess 1 2>$null | Out-Null
-            & fsutil.exe 8dot3name set 1 2>$null | Out-Null
+            Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('behavior', 'set', 'disablelastaccess', '1') | Out-Null
+            Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('8dot3name', 'set', '1') | Out-Null
+            Write-FckLog -Level 'APPLY' -Message 'NTFS: fsutil disablelastaccess=1 & 8dot3name=1' -LogFile $Context.LogFile -Silent:$Context.Silent
         }
         $applied++
     }
@@ -109,14 +113,14 @@ function Undo-Performance {
     }
     if (-not $DryRun) {
         if ($Context.Profile.modules.performance.disableHibernation) {
-            & powercfg.exe /hibernate on 2>$null | Out-Null
+            Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/hibernate', 'on') | Out-Null
         }
         if ($Context.Profile.modules.performance.ultimatePerformancePlan) {
-            & powercfg.exe /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>$null | Out-Null
+            Invoke-NativeSafe -FilePath 'powercfg.exe' -ArgumentList @('/setactive', '381b4222-f694-41f0-9685-ff5bb260df2e') | Out-Null
         }
         if ($Context.Profile.modules.performance.ntfsWriteReduction) {
-            & fsutil.exe behavior set disablelastaccess 2 2>$null | Out-Null
-            & fsutil.exe 8dot3name set 2 2>$null | Out-Null
+            Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('behavior', 'set', 'disablelastaccess', '2') | Out-Null
+            Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('8dot3name', 'set', '2') | Out-Null
         }
     }
     return (New-FckActionResult -Module 'Performance' -Applied $reverted)

@@ -241,7 +241,8 @@ function Invoke-PolicyEntries {
             $skipped++
             continue
         }
-        Set-RegistryValueSafe -Path $e.path -Name $e.name -Type $e.type -Value $e.value -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        $ign = [bool]($e.PSObject.Properties['ignoreAccessDenied'] -and $e.ignoreAccessDenied)
+        Set-RegistryValueSafe -Path $e.path -Name $e.name -Type $e.type -Value $e.value -DryRun:$DryRun -IgnoreAccessDenied:$ign -LogFile $Context.LogFile -Silent:$Context.Silent
         $applied++
     }
     if ($applied -gt 0) {
@@ -259,12 +260,13 @@ function Undo-PolicyEntries {
     $entries = Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName
     $reverted = 0
     foreach ($e in $entries) {
+        $ign = [bool]($e.PSObject.Properties['ignoreAccessDenied'] -and $e.ignoreAccessDenied)
         if ($e.originalValue -eq '<RemoveEntry>') {
             if (Remove-RegistryValueSafe -Path $e.path -Name $e.name -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
                 $reverted++
             }
         } else {
-            Set-RegistryValueSafe -Path $e.path -Name $e.name -Type $e.type -Value $e.originalValue -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+            Set-RegistryValueSafe -Path $e.path -Name $e.name -Type $e.type -Value $e.originalValue -DryRun:$DryRun -IgnoreAccessDenied:$ign -LogFile $Context.LogFile -Silent:$Context.Silent
             $reverted++
         }
     }
@@ -288,9 +290,9 @@ function Invoke-WithDefaultUserHive {
     $mountName = "FCKWIN_Default_$([Guid]::NewGuid().ToString('N').Substring(0,8))"
     $hiveKey = "HKU\$mountName"
     $psRoot = "Registry::HKEY_USERS\$mountName"
-    & reg.exe load $hiveKey $datPath | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        Write-FckLog -Level 'WARN' -Message "Failed to mount Default User hive ($datPath)." -LogFile $LogFile -Silent:$Silent
+    $loadRes = Invoke-NativeSafe -FilePath 'reg.exe' -ArgumentList @('load', $hiveKey, $datPath)
+    if ($loadRes.ExitCode -ne 0) {
+        Write-FckLog -Level 'WARN' -Message "Failed to mount Default User hive ($datPath): $($loadRes.StdErr)" -LogFile $LogFile -Silent:$Silent
         return
     }
     try {
@@ -298,6 +300,15 @@ function Invoke-WithDefaultUserHive {
     } finally {
         [GC]::Collect()
         [GC]::WaitForPendingFinalizers()
-        & reg.exe unload $hiveKey | Out-Null
+        $unloadRes = Invoke-NativeSafe -FilePath 'reg.exe' -ArgumentList @('unload', $hiveKey)
+        if ($unloadRes.ExitCode -ne 0) {
+            Start-Sleep -Milliseconds 300
+            [GC]::Collect()
+            [GC]::WaitForPendingFinalizers()
+            $unloadRes = Invoke-NativeSafe -FilePath 'reg.exe' -ArgumentList @('unload', $hiveKey)
+            if ($unloadRes.ExitCode -ne 0) {
+                Write-FckLog -Level 'WARN' -Message "Failed to unload Default User hive ($hiveKey): $($unloadRes.StdErr)" -LogFile $LogFile -Silent:$Silent
+            }
+        }
     }
 }

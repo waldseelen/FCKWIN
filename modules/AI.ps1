@@ -14,6 +14,16 @@ function Test-RecallEnabled {
     } catch { return $false }
 }
 
+function Get-AiTasks {
+    param([Parameter(Mandatory)]$Context)
+    $matched = @()
+    foreach ($t in ($Context.ServicesTasks.scheduledTasks | Where-Object { $_.module -eq 'ai' })) {
+        $found = Get-ScheduledTask -TaskPath $t.path -TaskName $t.pattern -ErrorAction SilentlyContinue
+        if ($found) { $matched += $found }
+    }
+    return $matched
+}
+
 function Test-AI {
     param([Parameter(Mandatory)]$Context)
     $cfg = $Context.Profile.modules.ai
@@ -37,9 +47,8 @@ function Test-AI {
     if (-not $blk.Exists) {
         $items += 'Ask Copilot context menu shell extension not blocked'
     }
-    $tasks = Get-ScheduledTask -TaskPath '\Microsoft\Windows\WindowsAI\Recall\' -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' }
-    foreach ($t in $tasks) {
-        $items += "Recall Scheduled Task enabled: $($t.TaskName)"
+    foreach ($t in (Get-AiTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
+        $items += "AI Scheduled Task enabled: $($t.TaskPath)$($t.TaskName)"
     }
     return (New-FckAuditResult -Module 'AI' -Items $items)
 }
@@ -67,10 +76,11 @@ function Invoke-AI {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message 'DISABLE Optional Feature: Recall (-Remove)' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
+            Write-FckLog -Level 'APPLY' -Message 'DISABLE Optional Feature: Recall (-Remove)' -LogFile $Context.LogFile -Silent:$Context.Silent
             try {
                 Disable-WindowsOptionalFeature -Online -FeatureName 'Recall' -Remove -NoRestart -ErrorAction Stop | Out-Null
             } catch {
-                & dism.exe /Online /Disable-Feature /FeatureName:Recall /Remove /NoRestart /Quiet 2>$null | Out-Null
+                Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/Online', '/Disable-Feature', '/FeatureName:Recall', '/Remove', '/NoRestart', '/Quiet') | Out-Null
             }
         }
         $applied++
@@ -81,13 +91,13 @@ function Invoke-AI {
         $applied++
     }
 
-    # Disable Recall scheduled tasks
-    $tasks = Get-ScheduledTask -TaskPath '\Microsoft\Windows\WindowsAI\Recall\' -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' }
-    foreach ($t in $tasks) {
+    # Disable Recall & WindowsAI scheduled tasks
+    foreach ($t in (Get-AiTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($t.TaskPath)$($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction SilentlyContinue | Out-Null
+            Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($t.TaskPath)$($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         }
         $applied++
     }
@@ -123,8 +133,8 @@ function Invoke-AI {
                 if ($DryRun) {
                     Write-FckLog -Level 'DRYRUN' -Message "PATCH $script:AiIsrpsPath Copilot/Recall -> disabled" -LogFile $Context.LogFile -Silent:$Context.Silent
                 } else {
-                    & takeown.exe /f $script:AiIsrpsPath /a 2>$null | Out-Null
-                    & icacls.exe $script:AiIsrpsPath /grant '*S-1-5-32-544:F' 2>$null | Out-Null
+                    Invoke-NativeSafe -FilePath 'takeown.exe' -ArgumentList @('/f', $script:AiIsrpsPath, '/a') | Out-Null
+                    Invoke-NativeSafe -FilePath 'icacls.exe' -ArgumentList @($script:AiIsrpsPath, '/grant', '*S-1-5-32-544:F') | Out-Null
                     Write-Utf8NoBom -Path $script:AiIsrpsPath -Content ($json | ConvertTo-Json -Depth 9)
                 }
                 $applied++
@@ -145,8 +155,7 @@ function Undo-AI {
     if (-not $DryRun) {
         Remove-Item -LiteralPath $script:GamingCopilotKey -Recurse -Force -ErrorAction SilentlyContinue
     }
-    $tasks = Get-ScheduledTask -TaskPath '\Microsoft\Windows\WindowsAI\Recall\' -ErrorAction SilentlyContinue
-    foreach ($t in $tasks) {
+    foreach ($t in (Get-AiTasks -Context $Context)) {
         if (-not $DryRun) { Enable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction SilentlyContinue | Out-Null }
     }
     return (New-FckActionResult -Module 'AI' -Applied $reverted)

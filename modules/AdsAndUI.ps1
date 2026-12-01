@@ -63,7 +63,8 @@ function Invoke-AdsAndUI {
         Set-RegistryValueSafe -Path $tPath -Name 'Enabled' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
     }
 
-    # Remove Desktop Spotlight icon if present
+    # Remove feedback frequency timer + Desktop Spotlight icon if present
+    Remove-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Siuf\Rules' -Name 'PeriodInNanoSeconds' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent | Out-Null
     Remove-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel' -Name '{2cc5ca98-6485-489a-920e-b3e88a6ccce3}' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent | Out-Null
 
     # Apply HKCU Ads/CDM/SCOOBE defaults to Default User hive for future profiles
@@ -78,6 +79,9 @@ function Invoke-AdsAndUI {
             Set-RegistryValueSafe -Path "$psRoot\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement" -Name 'ScoobeSystemSettingEnabled' -Type 'DWord' -Value 0
             Set-RegistryValueSafe -Path "$psRoot\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name 'ShowSyncProviderNotifications' -Type 'DWord' -Value 0
             Set-RegistryValueSafe -Path "$psRoot\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name 'Start_IrisRecommendations' -Type 'DWord' -Value 0
+            Set-RegistryValueSafe -Path "$psRoot\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name 'Start_AccountNotifications' -Type 'DWord' -Value 0
+            Set-RegistryValueSafe -Path "$psRoot\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name 'Start_TrackProgs' -Type 'DWord' -Value 0
+            Set-RegistryValueSafe -Path "$psRoot\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name 'Start_TrackDocs' -Type 'DWord' -Value 0
         }
     }
 

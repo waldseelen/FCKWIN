@@ -107,6 +107,7 @@ function Invoke-Telemetry {
             Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             Disable-ScheduledTask -TaskPath $tk.TaskPath -TaskName $tk.TaskName -ErrorAction SilentlyContinue | Out-Null
+            Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         }
         $applied++
     }
@@ -117,21 +118,26 @@ function Invoke-Telemetry {
             Write-FckLog -Level 'DRYRUN' -Message 'SET ENV Machine POWERSHELL_TELEMETRY_OPTOUT = 1' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             [Environment]::SetEnvironmentVariable('POWERSHELL_TELEMETRY_OPTOUT', '1', 'Machine')
+            Write-FckLog -Level 'APPLY' -Message 'SET ENV Machine POWERSHELL_TELEMETRY_OPTOUT = 1' -LogFile $Context.LogFile -Silent:$Context.Silent
         }
         $applied++
     }
 
     # Defender Cloud/Sample/ECS telemetry (Real-Time Protection & Anti-Cheat preserved)
     if ($cfg.disableDefenderCloudTelemetry) {
-        if ($DryRun) {
-            Write-FckLog -Level 'DRYRUN' -Message 'SET Defender Cloud/Sample telemetry off (RTP preserved)' -LogFile $Context.LogFile -Silent:$Context.Silent
-        } else {
-            try {
-                Set-MpPreference -MAPSReporting 0 -SubmitSamplesConsent 2 -DisableBlockAtFirstSeen $true -ErrorAction SilentlyContinue
-                Set-MpPreference -DisableCoreService1DSTelemetry $true -DisableCoreServiceECSIntegration $true -ErrorAction SilentlyContinue
-            } catch {}
-        }
-        $applied++
+        $mp = try { Get-MpPreference -ErrorAction SilentlyContinue } catch { $null }
+        if ($null -eq $mp -or $mp.MAPSReporting -ne 0 -or $mp.SubmitSamplesConsent -ne 2) {
+            if ($DryRun) {
+                Write-FckLog -Level 'DRYRUN' -Message 'SET Defender Cloud/Sample telemetry off (RTP preserved)' -LogFile $Context.LogFile -Silent:$Context.Silent
+            } else {
+                try {
+                    Set-MpPreference -MAPSReporting 0 -SubmitSamplesConsent 2 -DisableBlockAtFirstSeen $true -ErrorAction SilentlyContinue
+                    Set-MpPreference -DisableCoreService1DSTelemetry $true -DisableCoreServiceECSIntegration $true -ErrorAction SilentlyContinue
+                    Write-FckLog -Level 'APPLY' -Message 'SET Defender Cloud/Sample telemetry off (RTP preserved)' -LogFile $Context.LogFile -Silent:$Context.Silent
+                } catch {}
+            }
+            $applied++
+        } else { $skipped++ }
     }
 
     # Opt-in Hosts telemetry blocking (disabled by default in profile.json)

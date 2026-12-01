@@ -24,6 +24,7 @@ $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $RootDir 'lib\Common.ps1')
 . (Join-Path $RootDir 'lib\PolicyEngine.ps1')
 . (Join-Path $RootDir 'lib\Backup.ps1')
+. (Join-Path $RootDir 'lib\EdgeHelpers.ps1')
 
 # Load modules
 $ModuleRegistry = @(
@@ -81,7 +82,10 @@ function Invoke-FckAudit {
     $mods = Get-SelectedModules -Context $Context -Filter $Filter
     $totalDrift = 0
     Write-FckLog -Level 'INFO' -Message "=== FCKWIN AUDIT ($($Context.OsInfo.ProductName) $($Context.OsInfo.DisplayVersion) Build $($Context.OsInfo.BuildNumber)) ===" -LogFile $Context.LogFile -Silent:$Context.Silent
+    $idx = 0
     foreach ($m in $mods) {
+        $idx++
+        Write-FckLog -Level 'INFO' -Message ("[{0}/{1}] Auditing {2}..." -f $idx, $mods.Count, $m.Name) -Silent:$Context.Silent
         $fn = "Test-$($m.Name)"
         $res = & $fn -Context $Context
         $totalDrift += $res.DriftCount
@@ -91,46 +95,73 @@ function Invoke-FckAudit {
             Write-FckLog -Level 'DRIFT' -Message "  - $it" -LogFile $Context.LogFile -Silent:$Context.Silent
         }
     }
-    Write-FckLog -Level 'INFO' -Message "Audit complete. Total drift items: $totalDrift" -LogFile $Context.LogFile -Silent:$Context.Silent
+    Write-FckLog -Level 'INFO' -Message "Audit complete. Total drift items: $totalDrift | Log: $($Context.LogFile)" -LogFile $Context.LogFile -Silent:$Context.Silent
     return $totalDrift
 }
 
+function Sync-WatchdogProfile {
+    param([Parameter(Mandatory)]$Context)
+    $deployCfgDir = 'C:\ProgramData\FCKWIN\config'
+    $deployProfile = Join-Path $deployCfgDir 'profile.json'
+    if ($Context.RootDir.TrimEnd('\') -ieq 'C:\ProgramData\FCKWIN') { return }
+    if (-not (Test-Path -LiteralPath $deployCfgDir)) { return }
+    try {
+        Copy-Item -LiteralPath $Context.ProfilePath -Destination $deployProfile -Force -ErrorAction Stop
+        Write-FckLog -Level 'INFO' -Message "Synced profile.json -> $deployProfile" -LogFile $Context.LogFile -Silent:$Context.Silent
+    } catch {
+        Write-FckLog -Level 'WARN' -Message "Failed to sync Watchdog profile ($deployProfile): $($_.Exception.Message)" -LogFile $Context.LogFile -Silent:$Context.Silent
+    }
+}
+
 function Invoke-FckApply {
-    param($Context, [string[]]$Filter, [switch]$IsDryRun)
+    param($Context, [string[]]$Filter, [switch]$IsDryRun, [switch]$DriftOnly)
     $mods = Get-SelectedModules -Context $Context -Filter $Filter
-    # Drift-only short-circuit in Silent Watchdog mode
-    if ($Context.Silent -and -not $IsDryRun) {
+    # Drift-only short-circuit in Watchdog / Run Now mode
+    if (($Context.Silent -or $DriftOnly) -and -not $IsDryRun) {
         $driftFound = $false
         foreach ($m in $mods) {
             if ($m.Key -eq 'watchdog' -or $m.Key -eq 'maintenance') { continue }
             $r = & "Test-$($m.Name)" -Context $Context
             if ($r.DriftCount -gt 0) { $driftFound = $true; break }
         }
-        if (-not $driftFound) { return }
+        if (-not $driftFound) {
+            Write-FckLog -Level 'INFO' -Message 'No drift detected — all enabled modules are already clean.' -Silent:$Context.Silent
+            return
+        }
     }
 
+    $modeTag = if ($IsDryRun) { 'DRYRUN' } else { 'APPLY' }
+    Write-FckLog -Level 'INFO' -Message "=== FCKWIN $modeTag ($($Context.OsInfo.ProductName) $($Context.OsInfo.DisplayVersion) Build $($Context.OsInfo.BuildNumber)) ===" -LogFile $Context.LogFile -Silent:$Context.Silent
     Invoke-FckBaselineBackup -Context $Context -DryRun:$IsDryRun | Out-Null
 
-    $totalApplied = 0
+    $totalApplied = 0; $totalSkipped = 0; $totalErrors = 0; $idx = 0
     foreach ($m in $mods) {
-        # Skip Watchdog self-redeploy and heavy DISM Maintenance during silent Watchdog runs
-        if ($Context.Silent -and ($m.Key -eq 'watchdog' -or $m.Key -eq 'maintenance')) { continue }
+        $idx++
+        if (($Context.Silent -or $DriftOnly) -and ($m.Key -eq 'watchdog' -or $m.Key -eq 'maintenance')) { continue }
+        Write-FckLog -Level 'INFO' -Message ("[{0}/{1}] Running {2} ({3})..." -f $idx, $mods.Count, $m.Name, $modeTag) -Silent:$Context.Silent
         $fn = "Invoke-$($m.Name)"
         $res = & $fn -Context $Context -DryRun:$IsDryRun
         $totalApplied += $res.Applied
-        $lvl = if ($IsDryRun) { 'DRYRUN' } else { 'APPLY' }
-        Write-FckLog -Level $lvl -Message "[$($m.Name)] Applied=$($res.Applied) Skipped=$($res.Skipped) Errors=$($res.Errors.Count)" -LogFile $Context.LogFile -Silent:$Context.Silent
+        $totalSkipped += $res.Skipped
+        $totalErrors  += $res.Errors.Count
+        Write-FckLog -Level $modeTag -Message "[$($m.Name)] Applied=$($res.Applied) Skipped=$($res.Skipped) Errors=$($res.Errors.Count)" -LogFile $Context.LogFile -Silent:$Context.Silent
         foreach ($err in $res.Errors) {
             Write-FckLog -Level 'WARN' -Message "  ! $err" -LogFile $Context.LogFile -Silent:$Context.Silent
         }
     }
-    Write-FckLog -Level 'INFO' -Message "Run complete (DryRun=$IsDryRun). Total actions: $totalApplied" -LogFile $Context.LogFile -Silent:$Context.Silent
+    if (-not $IsDryRun -and -not $Context.Silent) {
+        Sync-WatchdogProfile -Context $Context
+    }
+    Write-FckLog -Level 'INFO' -Message "=== Done ($modeTag) | Applied=$totalApplied | Skipped=$totalSkipped | Errors=$totalErrors | Log: $($Context.LogFile) ===" -LogFile $Context.LogFile -Silent:$Context.Silent
 }
 
 function Invoke-FckUndo {
     param($Context, [string[]]$Filter, [switch]$IsDryRun)
     $mods = Get-SelectedModules -Context $Context -Filter $Filter -IncludeDisabled
+    $idx = 0
     foreach ($m in $mods) {
+        $idx++
+        Write-FckLog -Level 'INFO' -Message ("[{0}/{1}] Reverting {2}..." -f $idx, $mods.Count, $m.Name) -Silent:$Context.Silent
         $fn = "Undo-$($m.Name)"
         $res = & $fn -Context $Context -DryRun:$IsDryRun
         Write-FckLog -Level 'UNDO' -Message "[$($m.Name)] Reverted=$($res.Applied)" -LogFile $Context.LogFile -Silent:$Context.Silent
@@ -151,16 +182,26 @@ function Show-FckMenu {
             $on = [bool]$Context.Profile.modules.($m.Key).enabled
             $tag = if ($on) { '[ON ]' } else { '[OFF]' }
             $col = if ($on) { 'Green' } else { 'DarkGray' }
-            Write-Host ("  [{0,2}] {1} {2}" -f ($i + 1), $tag, $m.Name) -ForegroundColor $col
+            $extra = ''
+            if ($m.Key -eq 'edge') {
+                $wvMode = if ($Context.Profile.modules.edge.removeWebView2) { 'REMOVE WebView2' } else { 'KEEP WebView2' }
+                $extra = " ($wvMode)"
+            }
+            Write-Host ("  [{0,2}] {1} {2}{3}" -f ($i + 1), $tag, $m.Name, $extra) -ForegroundColor $col
         }
         Write-Host ''
+        if ($Context.Profile.modules.appx.enabled -and $Context.Profile.modules.appx.categories.xbox) {
+            Write-Host ' [NOTE] appx.categories.xbox=true (removes Xbox apps & disables Xbl* services).' -ForegroundColor DarkYellow
+            Write-Host '        Set "xbox": false in config\profile.json if you use Xbox Game Pass or Store game sign-in.' -ForegroundColor DarkYellow
+            Write-Host ''
+        }
         Write-Host ' Actions:' -ForegroundColor White
         Write-Host '  [A] Audit (read-only drift check)' -ForegroundColor Yellow
         Write-Host '  [D] DryRun (simulate Apply, zero changes)' -ForegroundColor Cyan
         Write-Host '  [P] Apply (backup + enforce enabled modules)' -ForegroundColor Green
         Write-Host '  [N] Run Now (silent drift cleanup)   | [M] Run Maintenance (DISM/Temp)' -ForegroundColor Green
         Write-Host '  [U] Undo (revert all modules)' -ForegroundColor Magenta
-        Write-Host '  [E] Unlock Edge (WU 0x800F0922 recovery)' -ForegroundColor DarkYellow
+        Write-Host '  [E] Unlock Edge (WU 0x800F0922)      | [V] Toggle Keep/Remove WebView2' -ForegroundColor DarkYellow
         Write-Host '  [W] Install Watchdog                 | [R] Remove Watchdog' -ForegroundColor White
         Write-Host '  [Q] Quit' -ForegroundColor Gray
         Write-Host ''
@@ -171,6 +212,7 @@ function Show-FckMenu {
             $k = $ModuleRegistry[$num - 1].Key
             $Context.Profile.modules.$k.enabled = -not [bool]$Context.Profile.modules.$k.enabled
             Write-Utf8NoBom -Path $Context.ProfilePath -Content ($Context.Profile | ConvertTo-Json -Depth 8)
+            Sync-WatchdogProfile -Context $Context
             continue
         }
         switch ($choice.ToUpperInvariant()) {
@@ -182,7 +224,7 @@ function Show-FckMenu {
                 if ($rst -ieq 'y') { Stop-Process -Name 'explorer' -Force -ErrorAction SilentlyContinue }
                 Read-Host 'Press Enter to continue' | Out-Null
             }
-            'N' { $Context.Silent = $true; Invoke-FckApply -Context $Context; $Context.Silent = $false; Write-Host 'Silent drift check complete.' -ForegroundColor Green; Read-Host 'Press Enter to continue' | Out-Null }
+            'N' { Invoke-FckApply -Context $Context -DriftOnly; Read-Host 'Press Enter to continue' | Out-Null }
             'M' { Invoke-Maintenance -Context $Context | Out-Null; Read-Host 'Press Enter to continue' | Out-Null }
             'U' {
                 Invoke-FckUndo -Context $Context
@@ -191,6 +233,11 @@ function Show-FckMenu {
                 Read-Host 'Press Enter to continue' | Out-Null
             }
             'E' { Unlock-EdgeForUpdate -Context $Context; Read-Host 'Press Enter to continue' | Out-Null }
+            'V' {
+                $Context.Profile.modules.edge.removeWebView2 = -not [bool]$Context.Profile.modules.edge.removeWebView2
+                Write-Utf8NoBom -Path $Context.ProfilePath -Content ($Context.Profile | ConvertTo-Json -Depth 8)
+                Sync-WatchdogProfile -Context $Context
+            }
             'W' { Invoke-Watchdog -Context $Context | Out-Null; Read-Host 'Press Enter to continue' | Out-Null }
             'R' { Undo-Watchdog -Context $Context | Out-Null; Read-Host 'Press Enter to continue' | Out-Null }
             'Q' { return }

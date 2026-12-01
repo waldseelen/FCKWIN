@@ -52,7 +52,9 @@
       "Microsoft.Windows.Ai.Copilot.Provider",
       "Microsoft.Edge.GameAssist",
       "Microsoft.Office.ActionsServer",
-      "Microsoft.WritingAssistant"
+      "Microsoft.WritingAssistant",
+      "MicrosoftWindows.Client.AIX",
+      "MicrosoftWindows.Client.CoPilot"
     ],
     "widgets": [
       "MicrosoftWindows.Client.WebExperience",
@@ -63,11 +65,14 @@
       "MicrosoftTeams",
       "MSTeams",
       "Microsoft.Windows.Teams",
+      "Microsoft.MicrosoftTeamsforSurfaceHub",
       "Microsoft.SkypeApp",
       "Microsoft.People",
+      "Microsoft.Windows.PeopleExperienceHost",
       "Microsoft.Messaging",
       "Microsoft.YourPhone",
-      "MicrosoftWindows.CrossDevice"
+      "MicrosoftWindows.CrossDevice",
+      "Microsoft.Windows.CallingShellApp"
     ],
     "mediaBloat": [
       "Clipchamp.Clipchamp",
@@ -91,6 +96,7 @@
       "Microsoft.MicrosoftSolitaireCollection",
       "Microsoft.Getstarted",
       "Microsoft.WindowsFeedbackHub",
+      "Microsoft.WindowsFeedback",
       "Microsoft.WindowsMaps",
       "Microsoft.WindowsDevHome",
       "Microsoft.Windows.DevHome",
@@ -98,7 +104,14 @@
       "Microsoft.PowerAutomateDesktop",
       "MicrosoftCorporationII.MicrosoftFamily",
       "MicrosoftCorporationII.QuickAssist",
-      "Microsoft.PCManager"
+      "Microsoft.PCManager",
+      "Microsoft.Wallet",
+      "Microsoft.OneConnect",
+      "Microsoft.WindowsBackup",
+      "Microsoft.Whiteboard",
+      "Microsoft.NetworkSpeedTest",
+      "Microsoft.MicrosoftPowerBIForWindows",
+      "Microsoft.Windows.SecureAssessmentBrowser"
     ],
     "oemPromos": [
       "king.com.",

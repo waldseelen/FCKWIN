@@ -1,158 +1,49 @@
-# FCKWIN Module: Edge (WebView2-safe removal, 24H2 ISRPS patch, fixed ACL lock, OpenWebSearch IFEO, Unlock)
+# FCKWIN Module: Edge (WebView2-safe removal, EdgeUpdate kill, EdgeCore prune, 24H2 ISRPS, ACL lock, OpenWebSearch, Unlock)
 
 Set-StrictMode -Version Latest
-
-$script:EdgeDir      = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge'
-$script:EdgeCoreDir  = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeCore'
-$script:IsrpsPath    = Join-Path $env:SystemRoot 'System32\IntegratedServicesRegionPolicySet.json'
-$script:EdgeGuid     = '{1bca278a-5d11-4acf-ad2f-f9ab6d7f93a6}'
-$script:Wv2ClientKey = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-$script:OwsDir       = 'C:\ProgramData\FCKWIN\bin'
-
-function Get-ActiveWebView2Version {
-    $v = Get-RegistryValueSafe -Path $script:Wv2ClientKey -Name 'pv'
-    if ($v.Exists -and $v.Value) { return [string]$v.Value }
-    $u = Get-RegistryValueSafe -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft EdgeWebView' -Name 'DisplayVersion'
-    if ($u.Exists -and $u.Value) { return [string]$u.Value }
-    return $null
-}
-
-function Test-EdgeFolderLocked {
-    if (-not (Test-Path -LiteralPath $script:EdgeDir)) { return $false }
-    try {
-        $acl = Get-Acl -LiteralPath $script:EdgeDir
-        foreach ($r in $acl.Access) {
-            if ($r.AccessControlType -eq 'Deny' -and $r.IdentityReference.Value -match 'SYSTEM') { return $true }
-        }
-    } catch {}
-    return $false
-}
-
-function Set-EdgeFolderLock {
-    param([switch]$Unlock, [switch]$DryRun, [string]$LogFile, [switch]$Silent)
-    $verb = if ($Unlock) { 'UNLOCK' } else { 'LOCK' }
-    if ($DryRun) {
-        Write-FckLog -Level 'DRYRUN' -Message "EDGE ACL $verb on $script:EdgeDir" -LogFile $LogFile -Silent:$Silent
-        return
-    }
-    if (-not $Unlock -and -not (Test-Path -LiteralPath $script:EdgeDir)) {
-        New-Item -ItemType Directory -Path $script:EdgeDir -Force | Out-Null
-    }
-    if (-not (Test-Path -LiteralPath $script:EdgeDir)) { return }
-
-    $sidAdmins = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
-    $sidSystem = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
-    $sidTI     = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-    $sidUsers  = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')
-    $inherit   = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    $prop      = [System.Security.AccessControl.PropagationFlags]::None
-
-    $acl = New-Object System.Security.AccessControl.DirectorySecurity
-    $acl.SetOwner($sidAdmins)
-    if ($Unlock) {
-        $acl.SetAccessRuleProtection($false, $false)
-        foreach ($sid in @($sidAdmins, $sidSystem, $sidTI)) {
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $inherit, $prop, 'Allow')))
-        }
-        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidUsers, 'ReadAndExecute', $inherit, $prop, 'Allow')))
-    } else {
-        # Fix edge_block.ps1 bugs: lock root itself, keep Admins FullControl, Deny Write/Modify only to SYSTEM & TrustedInstaller
-        $acl.SetAccessRuleProtection($true, $false)
-        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmins, 'FullControl', $inherit, $prop, 'Allow')))
-        foreach ($sid in @($sidSystem, $sidTI)) {
-            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'Write,Modify,CreateDirectories,CreateFiles', $inherit, $prop, 'Deny')))
-        }
-    }
-    Set-Acl -LiteralPath $script:EdgeDir -AclObject $acl
-}
-
-function Set-IsrpsEdgeState {
-    param([ValidateSet('enabled', 'disabled')][string]$State, [switch]$DryRun, [string]$LogFile, [switch]$Silent)
-    if (-not (Test-Path -LiteralPath $script:IsrpsPath)) { return $false }
-    $raw = [System.IO.File]::ReadAllText($script:IsrpsPath, [System.Text.Encoding]::UTF8)
-    $json = $raw | ConvertFrom-Json
-    $entry = $json.policies | Where-Object { $_.guid -eq $script:EdgeGuid } | Select-Object -First 1
-    if (-not $entry -or $entry.defaultState -eq $State) { return $false }
-    if ($DryRun) {
-        Write-FckLog -Level 'DRYRUN' -Message "PATCH $script:IsrpsPath Edge guid -> $State" -LogFile $LogFile -Silent:$Silent
-        return $true
-    }
-    & takeown.exe /f $script:IsrpsPath /a 2>$null | Out-Null
-    & icacls.exe $script:IsrpsPath /grant '*S-1-5-32-544:F' 2>$null | Out-Null
-    $entry.defaultState = $State
-    Write-Utf8NoBom -Path $script:IsrpsPath -Content ($json | ConvertTo-Json -Depth 9)
-    return $true
-}
-
-function Install-OpenWebSearch {
-    param([switch]$Remove, [switch]$DryRun, [string]$LogFile, [switch]$Silent)
-    $cmdPath   = Join-Path $script:OwsDir 'OpenWebSearch.cmd'
-    $ifeoEdge  = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\msedge.exe'
-    $ifeoStub  = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\ie_to_edge_stub.exe'
-    $protoKey  = 'HKLM:\SOFTWARE\Classes\microsoft-edge'
-    $protoCmd  = "$protoKey\shell\open\command"
-
-    if ($Remove) {
-        if ($DryRun) {
-            Write-FckLog -Level 'DRYRUN' -Message 'REMOVE OpenWebSearch IFEO & microsoft-edge: protocol handler' -LogFile $LogFile -Silent:$Silent
-            return
-        }
-        Remove-Item -LiteralPath "$ifeoEdge\0" -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath "$ifeoStub\0" -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-RegistryValueSafe -Path $ifeoEdge -Name 'UseFilter' | Out-Null
-        Remove-RegistryValueSafe -Path $ifeoStub -Name 'UseFilter' | Out-Null
-        Remove-RegistryValueSafe -Path $protoKey -Name 'NoOpenWith' | Out-Null
-        return
-    }
-    if ($DryRun) {
-        Write-FckLog -Level 'DRYRUN' -Message "INSTALL OpenWebSearch redirector at $cmdPath + IFEO + microsoft-edge: handler" -LogFile $LogFile -Silent:$Silent
-        return
-    }
-    if (-not (Test-Path -LiteralPath $script:OwsDir)) {
-        New-Item -ItemType Directory -Path $script:OwsDir -Force | Out-Null
-    }
-    $owsScript = @'
-@echo off
-setlocal EnableExtensions
-set "URL="
-for %%A in (%*) do (
-  echo %%~A | findstr /I /R "^microsoft-edge: ^http:// ^https://" >nul && set "URL=%%~A"
-)
-if not defined URL exit /b 0
-set "URL=%URL:microsoft-edge:=%"
-set "URL=%URL:?url=%"
-if "%URL:~0,2%"=="//" set "URL=https:%URL%"
-start "" "%URL%"
-exit /b 0
-'@
-    Write-Utf8NoBom -Path $cmdPath -Content $owsScript
-    $dbg = "conhost.exe --headless `"$cmdPath`""
-    Set-RegistryValueSafe -Path $ifeoEdge -Name 'UseFilter' -Type 'DWord' -Value 1
-    Set-RegistryValueSafe -Path "$ifeoEdge\0" -Name 'FilterFullPath' -Type 'String' -Value (Join-Path $script:EdgeDir 'Application\msedge.exe')
-    Set-RegistryValueSafe -Path "$ifeoEdge\0" -Name 'Debugger' -Type 'String' -Value $dbg
-    # Direct microsoft-edge: protocol handler so links redirect cleanly even after Edge binaries are removed
-    Set-RegistryValueSafe -Path $protoKey -Name 'URL Protocol' -Type 'String' -Value ''
-    Set-RegistryValueSafe -Path $protoKey -Name 'NoOpenWith' -Type 'String' -Value ''
-    Set-RegistryValueSafe -Path $protoCmd -Name '(Default)' -Type 'String' -Value "$dbg `"%1`""
-}
 
 function Test-Edge {
     param([Parameter(Mandatory)]$Context)
     $items = @()
     $items += Test-PolicyEntries -Context $Context -ModuleName 'edge'
-    if (Test-Path -LiteralPath (Join-Path $script:EdgeDir 'Application\msedge.exe')) {
-        $items += 'Edge Win32 binary present (msedge.exe)'
+
+    foreach ($root in (Get-EdgeRoots)) {
+        if (Test-Path -LiteralPath (Join-Path $root 'Application\msedge.exe')) {
+            $items += "Edge binary present: $root\Application\msedge.exe"
+        }
     }
-    if ($Context.Profile.modules.edge.folderLock -and -not (Test-EdgeFolderLocked)) {
-        $items += "Edge folder ACL lock missing on $script:EdgeDir"
+    if (Test-Path -LiteralPath (Join-Path $script:EdgeUpdateDir 'MicrosoftEdgeUpdate.exe')) {
+        $items += "EdgeUpdate binary present: $script:EdgeUpdateDir"
     }
-    $cdp = Get-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev\CdpNames' -Name 'msedge-stable-win-x64'
-    if (-not $cdp.Exists -or $cdp.Value -ne 'msedge-stable-win-arm64') {
-        $items += 'EdgeUpdateDev CdpNames non-domain bypass missing'
+    foreach ($svc in $script:EdgeServices) {
+        $mode = Get-ServiceStartModeSafe -Name $svc
+        if ($mode -and $mode -ne 'Disabled') { $items += "Edge service [$svc] is $mode (target: Disabled)" }
+    }
+    foreach ($t in @(Get-ScheduledTask -TaskName 'MicrosoftEdgeUpdate*' -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' })) {
+        $items += "EdgeUpdate task enabled: $($t.TaskName)"
+    }
+    if (Test-Path -LiteralPath $script:EdgeCoreDir) {
+        $wv2Ver = Get-ActiveWebView2Version
+        $coreDirs = @(Get-ChildItem -LiteralPath $script:EdgeCoreDir -Directory -ErrorAction SilentlyContinue)
+        $stale = if ($wv2Ver) { @($coreDirs | Where-Object { $_.Name -ne $wv2Ver }) } else { $coreDirs }
+        if ($stale.Count -gt 0 -and ($Context.Profile.modules.edge.removeWebView2 -or $wv2Ver)) {
+            $items += "EdgeCore contains $($stale.Count) non-WebView2/removable folder(s)"
+        }
+    }
+    if ($Context.Profile.modules.edge.folderLock) {
+        foreach ($lockDir in @($script:EdgeDir, $script:EdgeUpdateDir)) {
+            if (-not (Test-FolderAclLocked -Path $lockDir)) { $items += "Edge folder ACL lock missing on $lockDir" }
+        }
+    }
+    foreach ($e in (Get-EdgeNonDomainRegEntries)) {
+        $cur = Get-RegistryValueSafe -Path $e.Path -Name $e.Name
+        if (-not $cur.Exists -or ([string]$cur.Value -ne [string]$e.Value)) {
+            $items += "Edge block missing: $($e.Path)\$($e.Name)"
+        }
     }
     if ($Context.Profile.modules.edge.patchRegionPolicyJson -and (Test-Path -LiteralPath $script:IsrpsPath)) {
         try {
-            $j = ([System.IO.File]::ReadAllText($script:IsrpsPath) | ConvertFrom-Json).policies | Where-Object { $_.guid -eq $script:EdgeGuid } | Select-Object -First 1
+            $j = ([System.IO.File]::ReadAllText($script:IsrpsPath) | ConvertFrom-Json).policies | Where-Object { $_.guid -eq $script:EdgeIsrpsGuid } | Select-Object -First 1
             if ($j -and $j.defaultState -ne 'enabled') { $items += 'IntegratedServicesRegionPolicySet.json Edge defaultState != enabled' }
         } catch {}
     }
@@ -167,79 +58,149 @@ function Invoke-Edge {
     $polRes = Invoke-PolicyEntries -Context $Context -ModuleName 'edge' -DryRun:$DryRun
     $applied += $polRes.Applied; $skipped += $polRes.Skipped
 
-    # Non-domain WU bypass (AveYo fox technique)
-    $cdpPath = 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev\CdpNames'
-    foreach ($pair in @(
-        @{ N = 'msedge-stable-win-x64';     V = 'msedge-stable-win-arm64' },
-        @{ N = 'msedge-stable-win-x64-zdp'; V = 'msedge-stable-win-arm64-zdp' },
-        @{ N = 'msedge-stable-win-x86';     V = 'msedge-stable-win-arm64' }
-    )) {
-        $c = Get-RegistryValueSafe -Path $cdpPath -Name $pair.N
-        if (-not $c.Exists -or $c.Value -ne $pair.V) {
-            Set-RegistryValueSafe -Path $cdpPath -Name $pair.N -Type 'String' -Value $pair.V -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
-            $applied++
-        }
+    foreach ($e in (Get-EdgeNonDomainRegEntries)) {
+        $cur = Get-RegistryValueSafe -Path $e.Path -Name $e.Name
+        if ($cur.Exists -and ([string]$cur.Value -eq [string]$e.Value)) { $skipped++; continue }
+        Set-RegistryValueSafe -Path $e.Path -Name $e.Name -Type $e.Type -Value $e.Value -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        $applied++
     }
-
     if ($cfg.patchRegionPolicyJson) {
         if (Set-IsrpsEdgeState -State 'enabled' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) { $applied++ }
     }
 
-    # Uninstall Win32 Edge if present (preserving WebView2 unless removeWebView2 is true)
-    $edgeExe = Join-Path $script:EdgeDir 'Application\msedge.exe'
-    if (Test-Path -LiteralPath $edgeExe) {
-        if ($DryRun) {
-            Write-FckLog -Level 'DRYRUN' -Message 'UNINSTALL Win32 Microsoft Edge & Edge Stable AppX (preserving WebView2)' -LogFile $Context.LogFile -Silent:$Context.Silent
-            $applied++
-        } else {
-            if (Test-EdgeFolderLocked) { Set-EdgeFolderLock -Unlock }
-            Get-Process -Name 'msedge', 'MicrosoftEdge*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*webview*' } | Stop-Process -Force -ErrorAction SilentlyContinue
-            foreach ($uPath in @(
-                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge',
-                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge'
-            )) {
-                foreach ($flag in @('NoRemove', 'NoModify', 'NoRepair')) { Remove-RegistryValueSafe -Path $uPath -Name $flag | Out-Null }
-            }
-            $setups = @(Get-ChildItem -Path (Join-Path $script:EdgeDir 'Application') -Filter 'setup.exe' -Recurse -ErrorAction SilentlyContinue)
-            foreach ($s in $setups) {
-                & $s.FullName --uninstall --msedge --system-level --verbose-logging --force-uninstall 2>$null | Out-Null
-            }
-            # Clean stale EdgeCore versions without touching active WebView2
-            if (-not $cfg.removeWebView2 -and (Test-Path -LiteralPath $script:EdgeCoreDir)) {
-                $wv2Ver = Get-ActiveWebView2Version
-                if ($wv2Ver) {
-                    Get-ChildItem -LiteralPath $script:EdgeCoreDir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $wv2Ver } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-                }
-            }
-            # Remove Edge Stable AppX if present (never leaves EndOfLife keys)
-            $edgeAppx = @(Get-AppxPackage -AllUsers -Name 'Microsoft.MicrosoftEdge.Stable' -ErrorAction SilentlyContinue)
-            foreach ($ea in $edgeAppx) {
-                & dism.exe /online /set-nonremovableapppolicy /packagefamily:$($ea.PackageFamilyName) /nonremovable:0 2>$null | Out-Null
-                Remove-AppxPackage -Package $ea.PackageFullName -AllUsers -ErrorAction SilentlyContinue | Out-Null
-            }
+    # Always stop & disable EdgeUpdate services & tasks so Edge cannot silently reinstall (WebView2 runtime stays intact)
+    foreach ($svc in $script:EdgeServices) {
+        if (Set-ServiceStartModeSafe -Name $svc -StartType 'Disabled' -StopIfDisabling -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
             $applied++
         }
     }
-
-    # Clean Edge Scheduled Tasks (only when removing WebView2)
-    $edgeTasks = @(Get-ScheduledTask -TaskName 'MicrosoftEdgeUpdateTaskMachine*' -ErrorAction SilentlyContinue)
-    if ($edgeTasks.Count -gt 0 -and $cfg.removeWebView2) {
-        foreach ($t in $edgeTasks) {
-            if ($DryRun) {
-                Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
-            } else {
-                Disable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue | Out-Null
-            }
-            $applied++
+    foreach ($t in @(Get-ScheduledTask -TaskName 'MicrosoftEdgeUpdate*' -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' })) {
+        if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent }
+        else {
+            Disable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue | Out-Null
+            Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         }
-    }
-
-    if ($cfg.folderLock -and -not (Test-EdgeFolderLocked)) {
-        Set-EdgeFolderLock -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
         $applied++
     }
+
+    $hasEdgeFiles = $false
+    foreach ($r in (Get-EdgeRoots)) {
+        if ((Test-Path -LiteralPath (Join-Path $r 'Application\msedge.exe')) -or (Get-ChildItem -LiteralPath $r -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+            $hasEdgeFiles = $true; break
+        }
+    }
+    $hasEdgeUpdate = Test-Path -LiteralPath $script:EdgeUpdateDir
+    $wv2VerPre = Get-ActiveWebView2Version
+    $hasStaleCore = $false
+    if (Test-Path -LiteralPath $script:EdgeCoreDir) {
+        if ($cfg.removeWebView2) { $hasStaleCore = $true }
+        elseif ($wv2VerPre) {
+            $hasStaleCore = @(Get-ChildItem -LiteralPath $script:EdgeCoreDir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $wv2VerPre }).Count -gt 0
+        }
+    }
+
+    if ($hasEdgeFiles -or $hasEdgeUpdate -or $hasStaleCore) {
+        if ($DryRun) {
+            Write-FckLog -Level 'DRYRUN' -Message 'UNINSTALL & PURGE Microsoft Edge, EdgeUpdate, and non-WebView2 EdgeCore' -LogFile $Context.LogFile -Silent:$Context.Silent
+            $applied++
+        } else {
+            foreach ($lockDir in @($script:EdgeDir, $script:EdgeUpdateDir)) {
+                if (Test-FolderAclLocked -Path $lockDir) { Set-FolderAclLock -Path $lockDir -Unlock }
+            }
+            foreach ($devPath in @('HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev')) {
+                Set-RegistryValueSafe -Path $devPath -Name 'AllowUninstall' -Type 'DWord' -Value 1
+            }
+            foreach ($uPath in @(
+                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge',
+                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge',
+                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge'
+            )) {
+                if (Test-Path -LiteralPath $uPath) {
+                    foreach ($flag in @('NoRemove', 'NoModify', 'NoRepair')) { Remove-RegistryValueSafe -Path $uPath -Name $flag | Out-Null }
+                    Set-RegistryValueSafe -Path $uPath -Name 'ForceRemove' -Type 'DWord' -Value 1
+                    Set-RegistryValueSafe -Path $uPath -Name 'Delete' -Type 'DWord' -Value 1
+                }
+            }
+            $edgeVers = @()
+            foreach ($r in (Get-EdgeRoots)) {
+                $appDir = Join-Path $r 'Application'
+                if (Test-Path -LiteralPath $appDir) {
+                    $edgeVers += @(Get-ChildItem -LiteralPath $appDir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+\.\d+' } | Select-Object -ExpandProperty Name)
+                }
+            }
+            Get-Process -Name 'msedge', 'MicrosoftEdge*', 'chredge', 'Widgets', 'WidgetService' -ErrorAction SilentlyContinue |
+                Where-Object { $cfg.removeWebView2 -or $_.Name -notlike '*webview*' } |
+                Stop-Process -Force -ErrorAction SilentlyContinue
+
+            Write-FckLog -Level 'APPLY' -Message 'Running Edge uninstallers and purging Edge/EdgeUpdate binaries...' -LogFile $Context.LogFile -Silent:$Context.Silent
+            foreach ($r in (Get-EdgeRoots)) {
+                foreach ($s in @(Get-ChildItem -LiteralPath $r -Filter 'setup.exe' -Recurse -ErrorAction SilentlyContinue)) {
+                    $lvlArg = if ($r -like "$env:LOCALAPPDATA*") { '--user-level' } else { '--system-level' }
+                    try { Start-Process -FilePath $s.FullName -ArgumentList "--uninstall --msedge $lvlArg --verbose-logging --force-uninstall" -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue } catch {}
+                }
+            }
+            if ($cfg.removeWebView2) {
+                $wvDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView'
+                foreach ($s in @(Get-ChildItem -LiteralPath $wvDir -Filter 'setup.exe' -Recurse -ErrorAction SilentlyContinue)) {
+                    try { Start-Process -FilePath $s.FullName -ArgumentList '--uninstall --msedgewebview --system-level --verbose-logging --force-uninstall' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue } catch {}
+                }
+                Remove-DirectoryForce -Path $wvDir
+            }
+            foreach ($ea in @(Get-AppxPackage -AllUsers -Name 'Microsoft.MicrosoftEdge*' -ErrorAction SilentlyContinue)) {
+                Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/online', '/set-nonremovableapppolicy', "/packagefamily:$($ea.PackageFamilyName)", '/nonremovable:0') | Out-Null
+                Remove-AppxPackage -Package $ea.PackageFullName -AllUsers -ErrorAction SilentlyContinue | Out-Null
+            }
+            foreach ($r in (Get-EdgeRoots)) { Remove-DirectoryForce -Path $r }
+            foreach ($upd in @($script:EdgeUpdateDir, (Join-Path $env:ProgramData 'Microsoft\EdgeUpdate'), (Join-Path $env:LOCALAPPDATA 'Microsoft\EdgeUpdate'), (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Temp'))) {
+                Remove-DirectoryForce -Path $upd
+            }
+            if (Test-Path -LiteralPath $script:EdgeCoreDir) {
+                if ($cfg.removeWebView2) {
+                    Remove-DirectoryForce -Path $script:EdgeCoreDir
+                } else {
+                    $wv2Ver = Get-ActiveWebView2Version
+                    foreach ($d in @(Get-ChildItem -LiteralPath $script:EdgeCoreDir -Directory -ErrorAction SilentlyContinue)) {
+                        if (($wv2Ver -and $d.Name -ne $wv2Ver) -or (-not $wv2Ver -and ($edgeVers -contains $d.Name))) {
+                            Remove-DirectoryForce -Path $d.FullName
+                        }
+                    }
+                }
+            }
+            foreach ($rk in @(
+                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge',
+                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge',
+                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge',
+                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe',
+                "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$script:EdgeClientUid",
+                'HKLM:\SOFTWARE\Classes\AppID\MicrosoftEdgeUpdate.exe',
+                'HKLM:\SOFTWARE\Classes\AppID\{1FCBE96C-1697-43AF-9140-2897C7C69767}'
+            )) { Remove-Item -LiteralPath $rk -Recurse -Force -ErrorAction SilentlyContinue }
+            if ($cfg.removeWebView2) {
+                foreach ($wk in @(
+                    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft EdgeWebView',
+                    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$script:Wv2Guid",
+                    "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$script:Wv2Guid"
+                )) { Remove-Item -LiteralPath $wk -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+            foreach ($lnk in @(
+                (Join-Path $env:PUBLIC 'Desktop\Microsoft Edge.lnk'),
+                (Join-Path $env:USERPROFILE 'Desktop\Microsoft Edge.lnk'),
+                (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk')
+            )) { Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue }
+            $applied++
+        }
+    }
+
+    if ($cfg.folderLock) {
+        foreach ($lockDir in @($script:EdgeDir, $script:EdgeUpdateDir)) {
+            if (-not (Test-FolderAclLocked -Path $lockDir)) {
+                Set-FolderAclLock -Path $lockDir -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+                $applied++
+            }
+        }
+    }
     if ($cfg.openWebSearchRedirect) {
-        Install-OpenWebSearch -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        Install-OpenWebSearch -OsBuild $Context.OsInfo.BuildNumber -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
         $applied++
     }
     return (New-FckActionResult -Module 'Edge' -Applied $applied -Skipped $skipped -Errors $errors)
@@ -248,13 +209,22 @@ function Invoke-Edge {
 function Unlock-EdgeForUpdate {
     param([Parameter(Mandatory)]$Context, [switch]$DryRun)
     Write-FckLog -Level 'UNDO' -Message 'Unlocking Edge for Windows Feature Update (0x800F0922 recovery)...' -LogFile $Context.LogFile -Silent:$Context.Silent
-    Set-EdgeFolderLock -Unlock -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+    foreach ($lockDir in @($script:EdgeDir, $script:EdgeUpdateDir)) {
+        Set-FolderAclLock -Path $lockDir -Unlock -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+    }
     Install-OpenWebSearch -Remove -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
     Undo-PolicyEntries -Context $Context -ModuleName 'edge' -DryRun:$DryRun | Out-Null
+    foreach ($e in (Get-EdgeNonDomainRegEntries)) {
+        Remove-RegistryValueSafe -Path $e.Path -Name $e.Name -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent | Out-Null
+    }
+    foreach ($svc in $script:EdgeServices) {
+        Set-ServiceStartModeSafe -Name $svc -StartType 'Manual' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent | Out-Null
+    }
     if (-not $DryRun) {
-        Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev\CdpNames' -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($t in @(Get-ScheduledTask -TaskName 'MicrosoftEdgeUpdate*' -ErrorAction SilentlyContinue)) {
+            Enable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue | Out-Null
+        }
         Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev' -Name 'CanContinueWithMissingUpdate' -Type 'DWord' -Value 1
-        # Always purge lingering EndOfLife AppX keys that block LCU
         $eolRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife'
         if (Test-Path -LiteralPath $eolRoot) {
             Get-ChildItem -LiteralPath $eolRoot -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like '*Edge*' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

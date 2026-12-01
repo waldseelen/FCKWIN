@@ -54,6 +54,110 @@ function Read-JsonFile {
     return ($raw | ConvertFrom-Json)
 }
 
+function Read-JsoncFile {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "Required JSONC file not found: $Path"
+    }
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+
+    # Pass 1: strip // line comments and /* ... */ block comments outside string literals
+    $sb = New-Object System.Text.StringBuilder($raw.Length)
+    $inStr = $false; $esc = $false; $inLine = $false; $inBlock = $false
+    for ($i = 0; $i -lt $raw.Length; $i++) {
+        $ch = $raw[$i]
+        $next = if ($i + 1 -lt $raw.Length) { $raw[$i + 1] } else { [char]0 }
+        if ($inLine) {
+            if ($ch -eq "`n") { $inLine = $false; [void]$sb.Append($ch) }
+            continue
+        }
+        if ($inBlock) {
+            if ($ch -eq '*' -and $next -eq '/') { $inBlock = $false; $i++ }
+            continue
+        }
+        if ($inStr) {
+            [void]$sb.Append($ch)
+            if ($esc) { $esc = $false }
+            elseif ($ch -eq '\') { $esc = $true }
+            elseif ($ch -eq '"') { $inStr = $false }
+            continue
+        }
+        if ($ch -eq '"') { $inStr = $true; [void]$sb.Append($ch) }
+        elseif ($ch -eq '/' -and $next -eq '/') { $inLine = $true; $i++ }
+        elseif ($ch -eq '/' -and $next -eq '*') { $inBlock = $true; $i++ }
+        else { [void]$sb.Append($ch) }
+    }
+
+    # Pass 2: strip trailing commas before } or ] outside string literals
+    $pass1 = $sb.ToString()
+    $out = New-Object System.Text.StringBuilder($pass1.Length)
+    $inStr = $false; $esc = $false
+    for ($i = 0; $i -lt $pass1.Length; $i++) {
+        $ch = $pass1[$i]
+        if ($inStr) {
+            [void]$out.Append($ch)
+            if ($esc) { $esc = $false }
+            elseif ($ch -eq '\') { $esc = $true }
+            elseif ($ch -eq '"') { $inStr = $false }
+            continue
+        }
+        if ($ch -eq '"') { $inStr = $true; [void]$out.Append($ch); continue }
+        if ($ch -eq ',') {
+            $j = $i + 1
+            while ($j -lt $pass1.Length -and [char]::IsWhiteSpace($pass1[$j])) { $j++ }
+            if ($j -lt $pass1.Length -and ($pass1[$j] -eq '}' -or $pass1[$j] -eq ']')) { continue }
+        }
+        [void]$out.Append($ch)
+    }
+
+    $clean = $out.ToString().Trim()
+    if (-not $clean) { return [PSCustomObject]@{} }
+    return ($clean | ConvertFrom-Json)
+}
+
+function Invoke-NativeSafe {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$ArgumentList = @()
+    )
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $stdOut = New-Object System.Collections.Generic.List[string]
+    $stdErr = New-Object System.Collections.Generic.List[string]
+    $allOut = New-Object System.Collections.Generic.List[string]
+    $exitCode = 0
+    try {
+        $raw = & $FilePath @ArgumentList 2>&1
+        if ($null -ne $LASTEXITCODE) { $exitCode = [int]$LASTEXITCODE }
+        foreach ($item in @($raw)) {
+            if ($null -eq $item) { continue }
+            if ($item -is [System.Management.Automation.ErrorRecord]) {
+                $line = $item.ToString()
+                $stdErr.Add($line)
+                $allOut.Add($line)
+            } else {
+                $line = [string]$item
+                $stdOut.Add($line)
+                $allOut.Add($line)
+            }
+        }
+    } catch {
+        $exitCode = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
+        $msg = $_.Exception.Message
+        $stdErr.Add($msg)
+        $allOut.Add($msg)
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    return [PSCustomObject]@{
+        ExitCode = $exitCode
+        StdOut   = ($stdOut -join [Environment]::NewLine)
+        StdErr   = ($stdErr -join [Environment]::NewLine)
+        Output   = ($allOut -join [Environment]::NewLine)
+        Lines    = @($allOut)
+    }
+}
+
 function Test-IsAdmin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($id)
@@ -149,6 +253,7 @@ function Set-RegistryValueSafe {
         [Parameter(Mandatory)][ValidateSet('DWord', 'String', 'ExpandString', 'QWord', 'Binary')][string]$Type,
         [Parameter(Mandatory)]$Value,
         [switch]$DryRun,
+        [switch]$IgnoreAccessDenied,
         [string]$LogFile,
         [switch]$Silent
     )
@@ -157,10 +262,21 @@ function Set-RegistryValueSafe {
             Write-FckLog -Level 'DRYRUN' -Message "SET REG $target -> $Name ($Type) = $Value" -LogFile $LogFile -Silent:$Silent
             continue
         }
-        if (-not (Test-Path -LiteralPath $target)) {
-            New-Item -Path $target -Force | Out-Null
+        try {
+            if (-not (Test-Path -LiteralPath $target)) {
+                New-Item -Path $target -Force -ErrorAction Stop | Out-Null
+            }
+            New-ItemProperty -LiteralPath $target -Name $Name -PropertyType $Type -Value $Value -Force -ErrorAction Stop | Out-Null
+            if ($LogFile) {
+                Write-FckLog -Level 'APPLY' -Message "SET REG $target -> $Name ($Type) = $Value" -LogFile $LogFile -Silent:$Silent
+            }
+        } catch {
+            if ($IgnoreAccessDenied) {
+                Write-FckLog -Level 'WARN' -Message "Protected registry key skipped ($target\$Name): $($_.Exception.Message)" -LogFile $LogFile -Silent:$Silent
+                continue
+            }
+            throw
         }
-        New-ItemProperty -LiteralPath $target -Name $Name -PropertyType $Type -Value $Value -Force | Out-Null
     }
 }
 
@@ -184,21 +300,39 @@ function Remove-RegistryValueSafe {
             continue
         }
         Remove-ItemProperty -LiteralPath $target -Name $Name -Force -ErrorAction SilentlyContinue
+        if ($LogFile) {
+            Write-FckLog -Level 'APPLY' -Message "DEL REG $target -> $Name" -LogFile $LogFile -Silent:$Silent
+        }
         $removed = $true
     }
     return $removed
 }
 
-function Get-ServiceStartModeSafe {
+function Resolve-FckServices {
     param([Parameter(Mandatory)][string]$Name)
-    $svc = Get-CimInstance -ClassName Win32_Service -Filter "Name='$Name'" -ErrorAction SilentlyContinue
-    if (-not $svc) { return $null }
-    switch ($svc.StartMode) {
+    $op = if ($Name.Contains('*')) { "Name LIKE '$($Name -replace '\*', '%')'" } else { "Name='$Name'" }
+    return @(Get-CimInstance -ClassName Win32_Service -Filter $op -ErrorAction SilentlyContinue)
+}
+
+function Convert-ServiceStartMode {
+    param([string]$Mode)
+    switch ($Mode) {
         'Auto'     { return 'Automatic' }
         'Manual'   { return 'Manual' }
         'Disabled' { return 'Disabled' }
-        default    { return [string]$svc.StartMode }
+        default    { return $Mode }
     }
+}
+
+function Get-ServiceStartModeSafe {
+    param([Parameter(Mandatory)][string]$Name)
+    $svcs = Resolve-FckServices -Name $Name
+    if ($svcs.Count -eq 0) { return $null }
+    foreach ($s in $svcs) {
+        $m = Convert-ServiceStartMode -Mode ([string]$s.StartMode)
+        if ($m -ne 'Disabled') { return $m }
+    }
+    return (Convert-ServiceStartMode -Mode ([string]$svcs[0].StartMode))
 }
 
 function Set-ServiceStartModeSafe {
@@ -210,23 +344,30 @@ function Set-ServiceStartModeSafe {
         [string]$LogFile,
         [switch]$Silent
     )
-    $current = Get-ServiceStartModeSafe -Name $Name
-    if ($null -eq $current) { return $false }
-    if ($current -eq $StartType) { return $false }
-    if ($DryRun) {
-        Write-FckLog -Level 'DRYRUN' -Message "SET SERVICE $Name : $current -> $StartType" -LogFile $LogFile -Silent:$Silent
-        return $true
-    }
-    if ($StopIfDisabling -and $StartType -eq 'Disabled') {
-        Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
-    }
+    $svcs = Resolve-FckServices -Name $Name
+    if ($svcs.Count -eq 0) { return $false }
     $scMode = switch ($StartType) {
         'Automatic' { 'auto' }
         'Manual'    { 'demand' }
         'Disabled'  { 'disabled' }
     }
-    & sc.exe config $Name start= $scMode | Out-Null
-    return $true
+    $changed = $false
+    foreach ($svc in $svcs) {
+        $current = Convert-ServiceStartMode -Mode ([string]$svc.StartMode)
+        if ($current -eq $StartType) { continue }
+        if ($DryRun) {
+            Write-FckLog -Level 'DRYRUN' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent
+            $changed = $true
+            continue
+        }
+        if ($StopIfDisabling -and $StartType -eq 'Disabled') {
+            Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
+        }
+        Invoke-NativeSafe -FilePath 'sc.exe' -ArgumentList @('config', $svc.Name, 'start=', $scMode) | Out-Null
+        Write-FckLog -Level 'APPLY' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent
+        $changed = $true
+    }
+    return $changed
 }
 
 function New-FckAuditResult {
