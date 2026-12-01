@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "backup": {
+    "createRestorePoint": false,
+    "exportRegistryBeforeApply": true
+  },
+  "modules": {
+    "edge": {
+      "enabled": true,
+      "removeWebView2": false,
+      "folderLock": true,
+      "openWebSearchRedirect": true,
+      "patchRegionPolicyJson": true
+    },
+    "ai": {
+      "enabled": true,
+      "disableRecallFeature": true,
+      "disablePaintNotepadAI": true,
+      "disableGamingCopilot": true
+    },
+    "oneDrive": {
+      "enabled": true,
+      "localizeShellFolders": true
+    },
+    "appx": {
+      "enabled": true,
+      "disableStoreAutoDownload": true,
+      "categories": {
+        "xbox": true,
+        "office": true,
+        "ai": true,
+        "widgets": true,
+        "comms": true,
+        "mediaBloat": true,
+        "bingConsumer": true,
+        "oemPromos": true
+      }
+    },
+    "adsAndUI": {
+      "enabled": true,
+      "applyToDefaultUser": true
+    },
+    "telemetry": {
+      "enabled": true,
+      "disableOfficeTelemetry": true,
+      "disableDefenderCloudTelemetry": true,
+      "hostsBlocking": false
+    },
+    "windowsUpdate": {
+      "enabled": true,
+      "pinFeatureRelease": true,
+      "deferFeatureDays": 365,
+      "disableOtherMsProducts": true,
+      "excludeDrivers": true,
+      "noAutoReboot": true
+    },
+    "watchdog": {
+      "enabled": true,
+      "dailyTime": "03:00",
+      "onWindowsUpdateEvent": true
+    },
+    "shellUX": {
+      "enabled": true,
+      "classicContextMenu": true,
+      "taskbarEndTask": true,
+      "explorerPowerDefaults": true,
+      "hideExplorerHomeAndGallery": true,
+      "disableFolderAutoDiscovery": true,
+      "hideSettingsHomePage": true,
+      "cleanTaskbarClutter": true,
+      "disableStickyKeysAndMouseAccel": true,
+      "powerUserPolish": true
+    },
+    "thirdPartyPrivacy": {
+      "enabled": true,
+      "preventAutoBitLocker": true,
+      "extraWindowsPrivacy": true,
+      "browserPolicies": true,
+      "nvidiaTelemetry": true,
+      "devTelemetry": true,
+      "adobeTelemetry": true
+    },
+    "performance": {
+      "enabled": true,
+      "disableFastStartup": true,
+      "disableHibernation": false,
+      "ultimatePerformancePlan": false,
+      "gameModeAndHags": true,
+      "mmcssAndForegroundCpu": true,
+      "ntfsWriteReduction": true,
+      "networkLatencyHygiene": true
+    },
+    "maintenance": {
+      "enabled": true,
+      "cleanTempAndCrashDumps": true,
+      "dismComponentCleanup": true,
+      "resetWindowsUpdateCache": false
+    }
+  }
+}

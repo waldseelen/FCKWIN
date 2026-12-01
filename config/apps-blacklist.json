@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "protected": [
+    "Microsoft.WindowsStore",
+    "Microsoft.DesktopAppInstaller",
+    "Microsoft.StorePurchaseApp",
+    "Microsoft.SecHealthUI",
+    "Microsoft.VCLibs",
+    "Microsoft.UI.Xaml",
+    "Microsoft.WindowsAppRuntime",
+    "Microsoft.NET.Native",
+    "Microsoft.HEIFImageExtension",
+    "Microsoft.HEVCVideoExtension",
+    "Microsoft.VP9VideoExtensions",
+    "Microsoft.WebMediaExtensions",
+    "Microsoft.WebpImageExtension",
+    "Microsoft.RawImageExtension",
+    "Microsoft.AV1VideoExtension",
+    "Microsoft.WindowsTerminal",
+    "Microsoft.WindowsCalculator",
+    "Microsoft.ScreenSketch",
+    "Microsoft.WindowsNotepad",
+    "Microsoft.Paint",
+    "Microsoft.Windows.Photos",
+    "Microsoft.WindowsCamera"
+  ],
+  "categories": {
+    "xbox": [
+      "Microsoft.XboxApp",
+      "Microsoft.GamingApp",
+      "Microsoft.XboxGameOverlay",
+      "Microsoft.XboxGamingOverlay",
+      "Microsoft.XboxIdentityProvider",
+      "Microsoft.Xbox.TCUI",
+      "Microsoft.XboxSpeechToTextOverlay"
+    ],
+    "office": [
+      "Microsoft.MicrosoftOfficeHub",
+      "Microsoft.Office.OneNote",
+      "Microsoft.Office.Sway",
+      "Microsoft.OutlookForWindows",
+      "Microsoft.M365Companions",
+      "MicrosoftCorporationII.Windows365",
+      "Microsoft.Todos",
+      "Microsoft.OfficePushNotificationUtility",
+      "microsoft.windowscommunicationsapps"
+    ],
+    "ai": [
+      "Microsoft.Copilot",
+      "Microsoft.Windows.Copilot",
+      "Microsoft.Windows.AIHub",
+      "Microsoft.Windows.Ai.Copilot.Provider",
+      "Microsoft.Edge.GameAssist",
+      "Microsoft.Office.ActionsServer",
+      "Microsoft.WritingAssistant"
+    ],
+    "widgets": [
+      "MicrosoftWindows.Client.WebExperience",
+      "Microsoft.WidgetsPlatformRuntime",
+      "Microsoft.StartExperiencesApp"
+    ],
+    "comms": [
+      "MicrosoftTeams",
+      "MSTeams",
+      "Microsoft.Windows.Teams",
+      "Microsoft.SkypeApp",
+      "Microsoft.People",
+      "Microsoft.Messaging",
+      "Microsoft.YourPhone",
+      "MicrosoftWindows.CrossDevice"
+    ],
+    "mediaBloat": [
+      "Clipchamp.Clipchamp",
+      "Microsoft.3DBuilder",
+      "Microsoft.Microsoft3DViewer",
+      "Microsoft.MixedReality.Portal",
+      "Microsoft.Print3D",
+      "Microsoft.ZuneVideo",
+      "Microsoft.ZuneMusic"
+    ],
+    "bingConsumer": [
+      "Microsoft.BingNews",
+      "Microsoft.BingWeather",
+      "Microsoft.BingSearch",
+      "Microsoft.BingFinance",
+      "Microsoft.BingSports",
+      "Microsoft.BingTravel",
+      "Microsoft.BingFoodAndDrink",
+      "Microsoft.BingHealthAndFitness",
+      "Microsoft.BingTranslator",
+      "Microsoft.MicrosoftSolitaireCollection",
+      "Microsoft.Getstarted",
+      "Microsoft.WindowsFeedbackHub",
+      "Microsoft.WindowsMaps",
+      "Microsoft.WindowsDevHome",
+      "Microsoft.Windows.DevHome",
+      "Microsoft.549981C3F5F10",
+      "Microsoft.PowerAutomateDesktop",
+      "MicrosoftCorporationII.MicrosoftFamily",
+      "MicrosoftCorporationII.QuickAssist",
+      "Microsoft.PCManager"
+    ],
+    "oemPromos": [
+      "king.com.",
+      "SpotifyAB.SpotifyMusic",
+      "BytedancePte.Ltd.TikTok",
+      "4DF9E0F8.Netflix",
+      "Disney.",
+      "FACEBOOK.",
+      "LinkedInforWindows",
+      "AmazonVideo.PrimeVideo",
+      "AppUp.IntelManagementandSecurityStatus",
+      "AD2F1837.",
+      "E046963F.LenovoCompanion",
+      "DellInc.Dell",
+      "B9ECED6F."
+    ]
+  }
+}
