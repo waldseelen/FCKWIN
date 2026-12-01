@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "marker": "# managed by FCKWIN",
+  "note": "Opt-in [standard] telemetry/WER domains only. Strictly excludes Store, Windows Update, Auth, and CDN domains.",
+  "domains": [
+    "v10.events.data.microsoft.com",
+    "v10c.events.data.microsoft.com",
+    "us-v10c.events.data.microsoft.com",
+    "eu-v10c.events.data.microsoft.com",
+    "v20.events.data.microsoft.com",
+    "self.events.data.microsoft.com",
+    "functional.events.data.microsoft.com",
+    "vortex-win.data.microsoft.com",
+    "v10.vortex-win.data.microsoft.com",
+    "telecommand.telemetry.microsoft.com",
+    "www.telecommandsvc.microsoft.com",
+    "oca.telemetry.microsoft.com",
+    "watson.telemetry.microsoft.com",
+    "umwatsonc.events.data.microsoft.com",
+    "kmwatsonc.events.data.microsoft.com",
+    "modern.watson.data.microsoft.com",
+    "ceuswatcab01.blob.core.windows.net",
+    "ceuswatcab02.blob.core.windows.net",
+    "eaus2watcab01.blob.core.windows.net",
+    "eaus2watcab02.blob.core.windows.net",
+    "weus2watcab01.blob.core.windows.net",
+    "weus2watcab02.blob.core.windows.net"
+  ]
+}

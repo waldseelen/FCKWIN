@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "services": [
+    {
+      "name": "DiagTrack",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Automatic"
+    },
+    {
+      "name": "dmwappushservice",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "WerSvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "WSAIFabricSvc",
+      "module": "ai",
+      "targetStartType": "Manual",
+      "originalStartType": "Automatic"
+    },
+    {
+      "name": "XblAuthManager",
+      "module": "appx",
+      "category": "xbox",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "XblGameSave",
+      "module": "appx",
+      "category": "xbox",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "XboxNetApiSvc",
+      "module": "appx",
+      "category": "xbox",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "XboxGipSvc",
+      "module": "appx",
+      "category": "xbox",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    }
+  ],
+  "scheduledTasks": [
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "Microsoft Compatibility Appraiser*"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "ProgramDataUpdater"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Autochk\\",
+      "pattern": "Proxy"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\",
+      "pattern": "*"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\DiskDiagnostic\\",
+      "pattern": "Microsoft-Windows-DiskDiagnosticDataCollector"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Windows Error Reporting\\",
+      "pattern": "QueueReporting"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Feedback\\Siuf\\",
+      "pattern": "DmClient*"
+    },
+    {
+      "module": "telemetry",
+      "subFlag": "disableOfficeTelemetry",
+      "path": "\\Microsoft\\Office\\",
+      "pattern": "OfficeTelemetryAgent*"
+    },
+    {
+      "module": "ai",
+      "path": "\\Microsoft\\Windows\\WindowsAI\\Recall\\",
+      "pattern": "*"
+    }
+  ]
+}
