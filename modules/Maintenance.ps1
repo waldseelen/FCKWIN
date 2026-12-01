@@ -41,10 +41,11 @@ function Invoke-Maintenance {
         )
         foreach ($dir in $targets) {
             if (-not (Test-Path -LiteralPath $dir)) { continue }
+            $mb = Get-DirectorySizeMB -Path $dir
             if ($DryRun) {
-                $mb = Get-DirectorySizeMB -Path $dir
                 Write-FckLog -Level 'DRYRUN' -Message "CLEAN $dir (~${mb} MB, skipping locked files)" -LogFile $Context.LogFile -Silent:$Context.Silent
             } else {
+                Write-FckLog -Level 'APPLY' -Message "CLEAN $dir (~${mb} MB, skipping locked files)" -LogFile $Context.LogFile -Silent:$Context.Silent
                 Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
             }
             $applied++
@@ -57,7 +58,7 @@ function Invoke-Maintenance {
             Write-FckLog -Level 'DRYRUN' -Message 'RUN dism.exe /Online /Cleanup-Image /StartComponentCleanup /NoRestart' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             Write-FckLog -Level 'INFO' -Message 'Running DISM /StartComponentCleanup (may take 1-3 minutes)...' -LogFile $Context.LogFile -Silent:$Context.Silent
-            & dism.exe /Online /Cleanup-Image /StartComponentCleanup /NoRestart 2>$null | Out-Null
+            Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/Online', '/Cleanup-Image', '/StartComponentCleanup', '/NoRestart') | Out-Null
         }
         $applied++
     }

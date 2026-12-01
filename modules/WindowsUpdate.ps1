@@ -13,6 +13,11 @@ function Get-WuDesiredEntries {
     $list += @{ Path = $auPath; Name = 'AUOptions'; Type = 'DWord'; Value = 2; Scope = 'Machine'; Gpedit = $true }
     $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'; Name = 'DODownloadMode'; Type = 'DWord'; Value = 0; Scope = 'Machine'; Gpedit = $true }
     $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PreviewBuilds'; Name = 'AllowBuildPreview'; Type = 'DWord'; Value = 0; Scope = 'Machine'; Gpedit = $true }
+    $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PreviewBuilds'; Name = 'EnableConfigFlighting'; Type = 'DWord'; Value = 0; Scope = 'Machine'; Gpedit = $true }
+    $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\WindowsSelfHost\UI\Visibility'; Name = 'HideInsiderPage'; Type = 'DWord'; Value = 1; Scope = 'Machine'; Gpedit = $false }
+    $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'; Name = 'IsContinuousInnovationOptedIn'; Type = 'DWord'; Value = 0; Scope = 'Machine'; Gpedit = $false }
+    $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'; Name = 'HideMCTLink'; Type = 'DWord'; Value = 1; Scope = 'Machine'; Gpedit = $false }
+    $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata'; Name = 'PreventDeviceMetadataFromNetwork'; Type = 'DWord'; Value = 1; Scope = 'Machine'; Gpedit = $true }
 
     if ($cfg.pinFeatureRelease -and $Context.OsInfo.DisplayVersion -ne 'Unknown') {
         $list += @{ Path = $wuPath; Name = 'TargetReleaseVersion';     Type = 'DWord';  Value = 1;                              Scope = 'Machine'; Gpedit = $true }

@@ -62,9 +62,10 @@ function Invoke-OneDrive {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message 'KILL OneDrive.exe & run OneDriveSetup.exe /uninstall' -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
+            Write-FckLog -Level 'APPLY' -Message 'KILL OneDrive.exe & run OneDriveSetup.exe /uninstall' -LogFile $Context.LogFile -Silent:$Context.Silent
             Get-Process -Name 'OneDrive' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             foreach ($s in $setups) {
-                & $s /uninstall 2>$null | Out-Null
+                Invoke-NativeSafe -FilePath $s -ArgumentList @('/uninstall') | Out-Null
             }
             Get-ScheduledTask -TaskName 'OneDrive*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
             Remove-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive' | Out-Null
@@ -95,21 +96,44 @@ function Invoke-OneDrive {
                     }
                     $srcDir = Join-Path $odRoot $m.Folder
                     if (Test-Path -LiteralPath $srcDir) {
-                        Get-ChildItem -LiteralPath $srcDir -File -ErrorAction SilentlyContinue | ForEach-Object {
-                            if (Test-CloudOnlyFile -File $_) {
-                                Write-FckLog -Level 'WARN' -Message "Skipped cloud-only file: $($_.FullName)" -LogFile $Context.LogFile -Silent:$Context.Silent
-                                return
+                        $srcPrefix = [System.IO.Path]::GetFullPath($srcDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+                        $files = @(Get-ChildItem -LiteralPath $srcDir -Recurse -File -ErrorAction SilentlyContinue)
+                        foreach ($f in $files) {
+                            if (Test-CloudOnlyFile -File $f) {
+                                Write-FckLog -Level 'WARN' -Message "Skipped cloud-only file: $($f.FullName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                                continue
                             }
-                            $dest = Join-Path $localTarget $_.Name
+                            $fullPath = [System.IO.Path]::GetFullPath($f.FullName)
+                            $relPath = if ($fullPath.StartsWith($srcPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                $fullPath.Substring($srcPrefix.Length)
+                            } else {
+                                $f.Name
+                            }
+                            $dest = Join-Path $localTarget $relPath
                             if (Test-Path -LiteralPath $dest) {
-                                if (-not (Test-Path -LiteralPath $conflictRoot)) { New-Item -ItemType Directory -Path $conflictRoot -Force | Out-Null }
-                                $dest = Join-Path $conflictRoot $_.Name
+                                $dest = Join-Path (Join-Path $conflictRoot $m.Folder) $relPath
+                                if (Test-Path -LiteralPath $dest) {
+                                    $dest = "$dest.$((Get-Date).ToString('yyyyMMddHHmmssfff'))"
+                                }
                             }
-                            Move-Item -LiteralPath $_.FullName -Destination $dest -ErrorAction SilentlyContinue
+                            $destDir = Split-Path -Parent $dest
+                            if ($destDir -and -not (Test-Path -LiteralPath $destDir)) {
+                                New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+                            }
+                            Move-Item -LiteralPath $f.FullName -Destination $dest -ErrorAction SilentlyContinue
+                        }
+                        # Clean only completely empty subfolders bottom-up (keep folders with remaining cloud-only files)
+                        $subDirs = @(Get-ChildItem -LiteralPath $srcDir -Recurse -Directory -ErrorAction SilentlyContinue |
+                            Sort-Object { $_.FullName.Length } -Descending)
+                        foreach ($d in $subDirs) {
+                            $remaining = @(Get-ChildItem -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue)
+                            if ($remaining.Count -eq 0) {
+                                Remove-Item -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue
+                            }
                         }
                     }
-                    Set-RegistryValueSafe -Path $script:UsfPath -Name $m.Name -Type 'ExpandString' -Value $m.Expand
-                    Set-RegistryValueSafe -Path $script:SfPath  -Name $m.Name -Type 'String' -Value $localTarget
+                    Set-RegistryValueSafe -Path $script:UsfPath -Name $m.Name -Type 'ExpandString' -Value $m.Expand -LogFile $Context.LogFile -Silent:$Context.Silent
+                    Set-RegistryValueSafe -Path $script:SfPath  -Name $m.Name -Type 'String' -Value $localTarget -LogFile $Context.LogFile -Silent:$Context.Silent
                 }
                 $applied++
             }
@@ -123,6 +147,7 @@ function Invoke-OneDrive {
                 Write-FckLog -Level 'DRYRUN' -Message "DELETE REG KEY $p" -LogFile $Context.LogFile -Silent:$Context.Silent
             } else {
                 Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+                Write-FckLog -Level 'APPLY' -Message "DELETE REG KEY $p" -LogFile $Context.LogFile -Silent:$Context.Silent
             }
             $applied++
         }

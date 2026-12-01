@@ -27,6 +27,13 @@ function Get-ThirdPartyRegEntries {
         $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows'; Name = 'CEIPEnable'; Type = 'DWord'; Value = 0; Undo = '<RemoveEntry>' }
         $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableCredentialsSettingSync'; Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
         $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableApplicationSettingSync'; Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableSettingSync';            Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisablePersonalizationSettingSync'; Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableDesktopThemeSettingSync';    Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableWebBrowserSettingSync';      Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableStartLayoutSettingSync';     Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableWindowsSettingSync';         Type = 'DWord'; Value = 2; Undo = '<RemoveEntry>' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync'; Name = 'DisableSyncOnPaidNetwork';          Type = 'DWord'; Value = 1; Undo = '<RemoveEntry>' }
     }
 
     # 3. Browser AI & Telemetry Policies (only applied if browser is installed or Edge policy desired)
@@ -119,6 +126,7 @@ function Invoke-ThirdPartyPrivacy {
                     Write-FckLog -Level 'DRYRUN' -Message "SET ENV Machine $envName = 1" -LogFile $Context.LogFile -Silent:$Context.Silent
                 } else {
                     [Environment]::SetEnvironmentVariable($envName, '1', 'Machine')
+                    Write-FckLog -Level 'APPLY' -Message "SET ENV Machine $envName = 1" -LogFile $Context.LogFile -Silent:$Context.Silent
                 }
                 $applied++
             }
@@ -126,7 +134,7 @@ function Invoke-ThirdPartyPrivacy {
         $vscPath = Join-Path $env:APPDATA 'Code\User\settings.json'
         if (Test-Path -LiteralPath $vscPath) {
             try {
-                $obj = Read-JsonFile -Path $vscPath
+                $obj = Read-JsoncFile -Path $vscPath
                 $changed = $false
                 foreach ($k in @('telemetry.enableTelemetry', 'telemetry.enableCrashReporter', 'workbench.enableExperiments')) {
                     if (-not ($obj.PSObject.Properties[$k] -and $obj.$k -eq $false)) {
@@ -136,13 +144,20 @@ function Invoke-ThirdPartyPrivacy {
                 }
                 if ($changed) {
                     if ($DryRun) {
-                        Write-FckLog -Level 'DRYRUN' -Message "PATCH VS Code telemetry off in $vscPath" -LogFile $Context.LogFile -Silent:$Context.Silent
+                        Write-FckLog -Level 'DRYRUN' -Message "PATCH VS Code telemetry off in $vscPath (backup: $vscPath.fckwin.bak)" -LogFile $Context.LogFile -Silent:$Context.Silent
                     } else {
+                        $bakPath = "$vscPath.fckwin.bak"
+                        if (-not (Test-Path -LiteralPath $bakPath)) {
+                            [System.IO.File]::Copy($vscPath, $bakPath, $false)
+                        }
                         Write-Utf8NoBom -Path $vscPath -Content ($obj | ConvertTo-Json -Depth 10)
+                        Write-FckLog -Level 'APPLY' -Message "PATCH VS Code telemetry off in $vscPath" -LogFile $Context.LogFile -Silent:$Context.Silent
                     }
                     $applied++
                 }
-            } catch {}
+            } catch {
+                Write-FckLog -Level 'WARN' -Message "Failed to parse VS Code settings.json ($vscPath): $($_.Exception.Message)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            }
         }
     }
 

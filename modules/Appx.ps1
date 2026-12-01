@@ -56,6 +56,16 @@ function Get-MatchedAppxPackages {
     return [PSCustomObject]@{ Provisioned = $provMatches; Installed = $instMatches }
 }
 
+function Get-XboxTasks {
+    param([Parameter(Mandatory)]$Context)
+    $matched = @()
+    foreach ($t in ($Context.ServicesTasks.scheduledTasks | Where-Object { $_.module -eq 'appx' -and $_.category -eq 'xbox' })) {
+        $found = Get-ScheduledTask -TaskPath $t.path -TaskName $t.pattern -ErrorAction SilentlyContinue
+        if ($found) { $matched += $found }
+    }
+    return $matched
+}
+
 function Test-Appx {
     param([Parameter(Mandatory)]$Context)
     $items = @()
@@ -71,7 +81,14 @@ function Test-Appx {
                 $items += "Xbox Service $($s.name) is $cur (target: $($s.targetStartType))"
             }
         }
+        foreach ($tk in (Get-XboxTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
+            $items += "Xbox Task enabled: $($tk.TaskPath)$($tk.TaskName)"
+        }
     }
+    $wf = try { Get-WindowsOptionalFeature -Online -FeatureName 'WorkFolders-Client' -ErrorAction SilentlyContinue } catch { $null }
+    if ($wf -and $wf.State -eq 'Enabled') { $items += 'Optional Feature [WorkFolders-Client] is Enabled' }
+    $sr = try { Get-WindowsCapability -Online -Name 'App.StepsRecorder*' -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Installed' } } catch { @() }
+    foreach ($c in @($sr)) { $items += "Capability installed: $($c.Name)" }
     return (New-FckAuditResult -Module 'Appx' -Items $items)
 }
 
@@ -90,6 +107,7 @@ function Invoke-Appx {
             Write-FckLog -Level 'DRYRUN' -Message "DEPROVISION Appx: $($p.PackageName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             try {
+                Write-FckLog -Level 'APPLY' -Message "DEPROVISION Appx: $($p.DisplayName)" -LogFile $Context.LogFile -Silent:$Context.Silent
                 Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName -ErrorAction Stop | Out-Null
             } catch {
                 $errors += "Deprovision failed ($($p.DisplayName)): $($_.Exception.Message)"
@@ -103,6 +121,7 @@ function Invoke-Appx {
             Write-FckLog -Level 'DRYRUN' -Message "REMOVE Appx (-AllUsers): $($i.PackageFullName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             try {
+                Write-FckLog -Level 'APPLY' -Message "REMOVE Appx (-AllUsers): $($i.Name)" -LogFile $Context.LogFile -Silent:$Context.Silent
                 Remove-AppxPackage -Package $i.PackageFullName -AllUsers -ErrorAction Stop | Out-Null
             } catch {
                 $errors += "Remove-AppxPackage failed ($($i.Name)): $($_.Exception.Message)"
@@ -121,18 +140,46 @@ function Invoke-Appx {
         }
     }
 
-    # Xbox services & ms-gamebar popup suppression (safe for EAC/BattlEye/Vanguard)
+    # Xbox services, tasks & ms-gamebar popup suppression (safe for EAC/BattlEye/Vanguard)
     if ($Context.Profile.modules.appx.categories.xbox) {
         foreach ($s in ($Context.ServicesTasks.services | Where-Object { $_.module -eq 'appx' -and $_.category -eq 'xbox' })) {
             if (Set-ServiceStartModeSafe -Name $s.name -StartType $s.targetStartType -StopIfDisabling -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
                 $applied++
             }
         }
+        foreach ($tk in (Get-XboxTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
+            if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent }
+            else {
+                Disable-ScheduledTask -TaskPath $tk.TaskPath -TaskName $tk.TaskName -ErrorAction SilentlyContinue | Out-Null
+                Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            }
+            $applied++
+        }
         Set-RegistryValueSafe -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
         Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
         # Suppress 'You'll need a new app to open this ms-gamebar link' dialog
         Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Classes\ms-gamebar' -Name 'NoOpenWith' -Type 'String' -Value '' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
         Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Classes\ms-gamebar\shell\open\command' -Name '(Default)' -Type 'String' -Value 'cmd.exe /c exit 0' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+    }
+
+    # Disable legacy WorkFolders-Client & Steps Recorder bloat
+    $wf = try { Get-WindowsOptionalFeature -Online -FeatureName 'WorkFolders-Client' -ErrorAction SilentlyContinue } catch { $null }
+    if ($wf -and $wf.State -eq 'Enabled') {
+        if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message 'DISABLE Optional Feature: WorkFolders-Client' -LogFile $Context.LogFile -Silent:$Context.Silent }
+        else {
+            Write-FckLog -Level 'APPLY' -Message 'DISABLE Optional Feature: WorkFolders-Client' -LogFile $Context.LogFile -Silent:$Context.Silent
+            try { Disable-WindowsOptionalFeature -Online -FeatureName 'WorkFolders-Client' -NoRestart -ErrorAction SilentlyContinue | Out-Null } catch {}
+        }
+        $applied++
+    }
+    $sr = try { Get-WindowsCapability -Online -Name 'App.StepsRecorder*' -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Installed' } } catch { @() }
+    foreach ($c in @($sr)) {
+        if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message "REMOVE Capability: $($c.Name)" -LogFile $Context.LogFile -Silent:$Context.Silent }
+        else {
+            Write-FckLog -Level 'APPLY' -Message "REMOVE Capability: $($c.Name)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            try { Remove-WindowsCapability -Online -Name $c.Name -ErrorAction SilentlyContinue | Out-Null } catch {}
+        }
+        $applied++
     }
 
     return (New-FckActionResult -Module 'Appx' -Applied $applied -Skipped $skipped -Errors $errors)
@@ -150,6 +197,10 @@ function Undo-Appx {
         if (Set-ServiceStartModeSafe -Name $s.name -StartType $orig -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
             $reverted++
         }
+    }
+    foreach ($tk in (Get-XboxTasks -Context $Context)) {
+        if (-not $DryRun) { Enable-ScheduledTask -TaskPath $tk.TaskPath -TaskName $tk.TaskName -ErrorAction SilentlyContinue | Out-Null }
+        $reverted++
     }
     Remove-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent | Out-Null
     if (-not $DryRun) {

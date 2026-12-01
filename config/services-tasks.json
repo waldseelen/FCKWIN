@@ -20,10 +20,113 @@
       "originalStartType": "Manual"
     },
     {
+      "name": "wercplsupport",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "diagnosticshub.standardcollector.service",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "DcpSvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "wisvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "RetailDemo",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "MapsBroker",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Automatic"
+    },
+    {
+      "name": "RemoteRegistry",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Disabled"
+    },
+    {
+      "name": "diagsvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "Fax",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "WMPNetworkSvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "MixedRealityOpenXRSvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "WalletService",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "SEMgrSvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "PhoneSvc",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "MessagingService*",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
+      "name": "VSStandardCollectorService150",
+      "module": "telemetry",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
+    },
+    {
       "name": "WSAIFabricSvc",
       "module": "ai",
       "targetStartType": "Manual",
       "originalStartType": "Automatic"
+    },
+    {
+      "name": "xbgm",
+      "module": "appx",
+      "category": "xbox",
+      "targetStartType": "Disabled",
+      "originalStartType": "Manual"
     },
     {
       "name": "XblAuthManager",
@@ -67,6 +170,41 @@
     },
     {
       "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "StartupAppTask"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "PcaPatchDbTask"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "AitAgent"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "MareBackup"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Application Experience\\",
+      "pattern": "SdbinstMergeDbTask"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Maps\\",
+      "pattern": "Maps*"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\RetailDemo\\",
+      "pattern": "*"
+    },
+    {
+      "module": "telemetry",
       "path": "\\Microsoft\\Windows\\Autochk\\",
       "pattern": "Proxy"
     },
@@ -77,8 +215,28 @@
     },
     {
       "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\Server\\",
+      "pattern": "*"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Device Information\\",
+      "pattern": "Device*"
+    },
+    {
+      "module": "telemetry",
       "path": "\\Microsoft\\Windows\\DiskDiagnostic\\",
-      "pattern": "Microsoft-Windows-DiskDiagnosticDataCollector"
+      "pattern": "Microsoft-Windows-DiskDiagnostic*"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\DiskFootprint\\",
+      "pattern": "Diagnostics"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\ErrorDetails\\",
+      "pattern": "EnableErrorDetailsUpdate"
     },
     {
       "module": "telemetry",
@@ -92,14 +250,61 @@
     },
     {
       "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\PI\\",
+      "pattern": "Sqm-Tasks"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Flighting\\FeatureConfig\\",
+      "pattern": "UsageDataReporting"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Shell\\",
+      "pattern": "FamilySafety*"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Power Efficiency Diagnostics\\",
+      "pattern": "AnalyzeSystem"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\NetTrace\\",
+      "pattern": "GatherNetworkInfo"
+    },
+    {
+      "module": "telemetry",
+      "path": "\\Microsoft\\Windows\\Maintenance\\",
+      "pattern": "WinSAT"
+    },
+    {
+      "module": "telemetry",
       "subFlag": "disableOfficeTelemetry",
       "path": "\\Microsoft\\Office\\",
       "pattern": "OfficeTelemetryAgent*"
     },
     {
+      "module": "telemetry",
+      "subFlag": "disableOfficeTelemetry",
+      "path": "\\Microsoft\\Office\\",
+      "pattern": "Office Actions Server"
+    },
+    {
       "module": "ai",
       "path": "\\Microsoft\\Windows\\WindowsAI\\Recall\\",
       "pattern": "*"
+    },
+    {
+      "module": "ai",
+      "path": "\\Microsoft\\Windows\\WindowsAI\\",
+      "pattern": "Recall*"
+    },
+    {
+      "module": "appx",
+      "category": "xbox",
+      "path": "\\Microsoft\\XblGameSave\\",
+      "pattern": "XblGameSaveTask*"
     }
   ]
 }

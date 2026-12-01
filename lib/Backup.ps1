@@ -31,7 +31,7 @@ function Invoke-FckBaselineBackup {
         )
         foreach ($t in $trees) {
             $outFile = Join-Path $regDir $t.Name
-            & reg.exe export $t.Key $outFile /y 2>$null | Out-Null
+            Invoke-NativeSafe -FilePath 'reg.exe' -ArgumentList @('export', $t.Key, $outFile, '/y') | Out-Null
         }
     }
 
