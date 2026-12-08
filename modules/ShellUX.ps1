@@ -25,14 +25,14 @@ function Get-ShellUxEntries {
         $list += @{ Path = $script:HomeClsid;    Name = 'System.IsPinnedToNameSpaceTree'; Type = 'DWord'; Value = 0; Undo = 1 }
     }
     if ($cfg.hideSettingsHomePage) {
-        $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; Name = 'SettingsPageVisibility'; Type = 'String'; Value = 'hide:home'; Undo = '<RemoveEntry>' }
+        $visVal = if ($Context.Profile.modules.ai.enabled) { 'hide:home;aicomponents' } else { 'hide:home' }
+        $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; Name = 'SettingsPageVisibility'; Type = 'String'; Value = $visVal; Undo = '<RemoveEntry>' }
     }
     if ($cfg.cleanTaskbarClutter) {
         $list += @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh'; Name = 'AllowNewsAndInterests'; Type = 'DWord'; Value = 0; Undo = '<RemoveEntry>' }
-        $list += @{ Path = $script:AdvPath; Name = 'TaskbarDa';          Type = 'DWord'; Value = 0; Undo = 1 }
         $list += @{ Path = $script:AdvPath; Name = 'ShowTaskViewButton'; Type = 'DWord'; Value = 0; Undo = 1 }
         $list += @{ Path = $script:AdvPath; Name = 'TaskbarMn';          Type = 'DWord'; Value = 0; Undo = 1 }
-        $list += @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'; Name = 'SearchboxTaskbarMode'; Type = 'DWord'; Value = 1; Undo = 2 }
+        $list += @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'; Name = 'SearchboxTaskbarMode'; Type = 'DWord'; Value = 0; Undo = 2 }
     }
     if ($cfg.disableStickyKeysAndMouseAccel) {
         $list += @{ Path = 'HKCU:\Control Panel\Accessibility\StickyKeys'; Name = 'Flags'; Type = 'String'; Value = '506'; Undo = '510' }
@@ -80,37 +80,40 @@ function Invoke-ShellUX {
     $applied = 0; $skipped = 0
 
     if ($cfg.classicContextMenu) {
-        $inproc = "$script:ClassicMenuClsid\InprocServer32"
-        if (-not (Test-Path -LiteralPath $inproc)) {
-            if ($DryRun) {
-                Write-FckLog -Level 'DRYRUN' -Message "ENABLE Classic Context Menu ($inproc)" -LogFile $Context.LogFile -Silent:$Context.Silent
-            } else {
-                New-Item -Path $inproc -Force | Out-Null
-                Set-ItemProperty -LiteralPath $inproc -Name '(Default)' -Value '' -Force
-            }
-            $applied++
-        } else { $skipped++ }
+        foreach ($clsidRoot in @(Resolve-FckRegistryPaths -Path $script:ClassicMenuClsid)) {
+            $inproc = "$clsidRoot\InprocServer32"
+            if (-not (Test-Path -LiteralPath $inproc)) {
+                if ($DryRun) {
+                    Write-FckLog -Level 'DRYRUN' -Message "ENABLE Classic Context Menu ($inproc)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                } else {
+                    New-Item -Path $inproc -Force | Out-Null
+                    Set-ItemProperty -LiteralPath $inproc -Name '(Default)' -Value '' -Force
+                }
+                $applied++
+            } else { $skipped++ }
+        }
     }
 
     if ($cfg.disableFolderAutoDiscovery) {
-        $shellPath = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell'
-        $ft = Get-RegistryValueSafe -Path "$shellPath\Bags\AllFolders\Shell" -Name 'FolderType'
-        if (-not $ft.Exists -or $ft.Value -ne 'NotSpecified') {
-            if ($DryRun) {
-                Write-FckLog -Level 'DRYRUN' -Message 'SET Explorer Bags\AllFolders\Shell\FolderType = NotSpecified' -LogFile $Context.LogFile -Silent:$Context.Silent
-            } else {
-                Remove-Item -LiteralPath "$shellPath\Bags" -Recurse -Force -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath "$shellPath\BagMRU" -Recurse -Force -ErrorAction SilentlyContinue
-                Set-RegistryValueSafe -Path "$shellPath\Bags\AllFolders\Shell" -Name 'FolderType' -Type 'String' -Value 'NotSpecified'
-            }
-            $applied++
-        } else { $skipped++ }
+        foreach ($shellPath in @(Resolve-FckRegistryPaths -Path 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell')) {
+            $ft = Get-RegistryValueSafe -Path "$shellPath\Bags\AllFolders\Shell" -Name 'FolderType'
+            if (-not $ft.Exists -or $ft.Value -ne 'NotSpecified') {
+                if ($DryRun) {
+                    Write-FckLog -Level 'DRYRUN' -Message 'SET Explorer Bags\AllFolders\Shell\FolderType = NotSpecified' -LogFile $Context.LogFile -Silent:$Context.Silent
+                } else {
+                    Remove-Item -LiteralPath "$shellPath\Bags" -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath "$shellPath\BagMRU" -Recurse -Force -ErrorAction SilentlyContinue
+                    Set-RegistryValueSafe -Path "$shellPath\Bags\AllFolders\Shell" -Name 'FolderType' -Type 'String' -Value 'NotSpecified'
+                }
+                $applied++
+            } else { $skipped++ }
+        }
     }
 
     foreach ($e in (Get-ShellUxEntries -Context $Context)) {
         $cur = Get-RegistryValueSafe -Path $e.Path -Name $e.Name
         if ($cur.Exists -and ([string]$cur.Value -eq [string]$e.Value)) { $skipped++; continue }
-        Set-RegistryValueSafe -Path $e.Path -Name $e.Name -Type $e.Type -Value $e.Value -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        Set-RegistryValueSafe -Path $e.Path -Name $e.Name -Type $e.Type -Value $e.Value -DryRun:$DryRun -IgnoreAccessDenied -LogFile $Context.LogFile -Silent:$Context.Silent
         $applied++
     }
     return (New-FckActionResult -Module 'ShellUX' -Applied $applied -Skipped $skipped)

@@ -24,6 +24,17 @@ function Get-AiTasks {
     return $matched
 }
 
+function Test-RegistryKeyWritable {
+    param([Parameter(Mandatory)][string]$PsPath)
+    if (-not (Test-Path -LiteralPath $PsPath)) { return $true }
+    try {
+        $sub = $PsPath -replace '^HKLM:\\', ''
+        $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($sub, $true)
+        if ($k) { $k.Close(); return $true }
+    } catch {}
+    return $false
+}
+
 function Test-AI {
     param([Parameter(Mandatory)]$Context)
     $cfg = $Context.Profile.modules.ai
@@ -34,12 +45,12 @@ function Test-AI {
         $items += 'Windows Optional Feature [Recall] is Enabled'
     }
     $wsai = Get-ServiceStartModeSafe -Name 'WSAIFabricSvc'
-    if ($wsai -and $wsai -eq 'Automatic') {
-        $items += 'Service WSAIFabricSvc is Automatic (target: Manual)'
+    if ($wsai -and $wsai -ne 'Disabled') {
+        $items += "Service WSAIFabricSvc is $wsai (target: Disabled)"
     }
     if ($cfg.disableGamingCopilot) {
         $gc = Get-RegistryValueSafe -Path $script:GamingCopilotKey -Name 'ActivationType'
-        if (-not $gc.Exists -or ([uint32]$gc.Value -ne [uint32]4294967295)) {
+        if ((-not $gc.Exists -or ([uint32]$gc.Value -ne [uint32]4294967295)) -and (Test-RegistryKeyWritable -PsPath $script:GamingCopilotKey)) {
             $items += 'Gaming Copilot ActivatableClassId not blocked'
         }
     }
@@ -47,7 +58,7 @@ function Test-AI {
     if (-not $blk.Exists) {
         $items += 'Ask Copilot context menu shell extension not blocked'
     }
-    foreach ($t in (Get-AiTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
+    foreach ($t in @(Get-AiTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
         $items += "AI Scheduled Task enabled: $($t.TaskPath)$($t.TaskName)"
     }
     return (New-FckAuditResult -Module 'AI' -Items $items)
@@ -61,15 +72,22 @@ function Invoke-AI {
     $polRes = Invoke-PolicyEntries -Context $Context -ModuleName 'ai' -DryRun:$DryRun
     $applied += $polRes.Applied; $skipped += $polRes.Skipped
 
-    # Block Ask Copilot context menu & taskbar pin
+    # Block Ask Copilot context menu & taskbar pins (idempotent)
     $blk = Get-RegistryValueSafe -Path $script:AskCopilotBlocked -Name $script:AskCopilotClsid
     if (-not $blk.Exists) {
         Set-RegistryValueSafe -Path $script:AskCopilotBlocked -Name $script:AskCopilotClsid -Type 'String' -Value 'Ask Copilot' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
         $applied++
+    } else { $skipped++ }
+    foreach ($pin in @(
+        @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name = 'ShowCopilotButton'; Value = 0 },
+        @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Taskband\AuxilliaryPins'; Name = 'CopilotPWAPin'; Value = 0 },
+        @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Taskband\AuxilliaryPins'; Name = 'RecallPin'; Value = 0 }
+    )) {
+        $cur = Get-RegistryValueSafe -Path $pin.Path -Name $pin.Name
+        if ($cur.Exists -and ([int]$cur.Value -eq $pin.Value)) { $skipped++; continue }
+        Set-RegistryValueSafe -Path $pin.Path -Name $pin.Name -Type 'DWord' -Value $pin.Value -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        $applied++
     }
-    Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'ShowCopilotButton' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
-    Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Taskband\AuxilliaryPins' -Name 'CopilotPWAPin' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
-    Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Taskband\AuxilliaryPins' -Name 'RecallPin' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
 
     # Disable Recall optional feature (clean, reversible, no forged .cab)
     if ($cfg.disableRecallFeature -and (Test-RecallEnabled)) {
@@ -86,62 +104,58 @@ function Invoke-AI {
         $applied++
     }
 
-    # Set WSAIFabricSvc to Manual (Bloatynosy safe pattern — never sc delete)
-    if (Set-ServiceStartModeSafe -Name 'WSAIFabricSvc' -StartType 'Manual' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
+    # Disable WSAIFabricSvc (never promote Disabled -> Manual)
+    if (Set-ServiceStartModeSafe -Name 'WSAIFabricSvc' -StartType 'Disabled' -StopIfDisabling -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
         $applied++
     }
 
-    # Disable Recall & WindowsAI scheduled tasks
-    foreach ($t in (Get-AiTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
+    # Disable Recall & WindowsAI scheduled tasks (verify actual state, warn on failure)
+    foreach ($t in @(Get-AiTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($t.TaskPath)$($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            $applied++
         } else {
-            Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction SilentlyContinue | Out-Null
-            Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($t.TaskPath)$($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            try {
+                Stop-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction SilentlyContinue
+                Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null
+                $verify = Get-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction SilentlyContinue
+                if ($verify -and $verify.State -eq 'Disabled') {
+                    Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($t.TaskPath)$($t.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                    $applied++
+                } else {
+                    Write-FckLog -Level 'WARN' -Message "TASK REMAINED ENABLED $($t.TaskPath)$($t.TaskName) (protected by SYSTEM/TI)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                }
+            } catch {
+                Write-FckLog -Level 'WARN' -Message "DISABLE TASK FAILED $($t.TaskPath)$($t.TaskName): $($_.Exception.Message)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            }
         }
-        $applied++
     }
 
-    # Block Gaming Copilot WinRT activation (ReviOS technique)
+    # Block Gaming Copilot WinRT activation (skip cleanly if TrustedInstaller-protected)
     if ($cfg.disableGamingCopilot) {
         $gc = Get-RegistryValueSafe -Path $script:GamingCopilotKey -Name 'ActivationType'
         if (-not $gc.Exists -or ([uint32]$gc.Value -ne [uint32]4294967295)) {
-            if ($DryRun) {
+            if (-not (Test-RegistryKeyWritable -PsPath $script:GamingCopilotKey)) {
+                Write-FckLog -Level 'INFO' -Message "Gaming Copilot key is TrustedInstaller-protected (skipped): $script:GamingCopilotKey" -LogFile $Context.LogFile -Silent:$Context.Silent
+                $skipped++
+            } elseif ($DryRun) {
                 Write-FckLog -Level 'DRYRUN' -Message "BLOCK Gaming Copilot WinRT: $script:GamingCopilotKey" -LogFile $Context.LogFile -Silent:$Context.Silent
+                $applied++
             } else {
-                Set-RegistryValueSafe -Path $script:GamingCopilotKey -Name 'ActivationType' -Type 'DWord' -Value -1
-                Set-RegistryValueSafe -Path $script:GamingCopilotKey -Name 'Server' -Type 'String' -Value ''
-            }
-            $applied++
-        }
-    }
-
-    # Patch IntegratedServicesRegionPolicySet.json for Copilot & Recall
-    if (Test-Path -LiteralPath $script:AiIsrpsPath) {
-        try {
-            $raw = [System.IO.File]::ReadAllText($script:AiIsrpsPath, [System.Text.Encoding]::UTF8)
-            $json = $raw | ConvertFrom-Json
-            $changed = $false
-            foreach ($p in $json.policies) {
-                $c = [string]$p.'$comment'
-                if (($c -like '*CoPilot*' -or $c -like '*Manage Recall*') -and $p.defaultState -ne 'disabled') {
-                    $p.defaultState = 'disabled'
-                    $changed = $true
-                }
-            }
-            if ($changed) {
-                if ($DryRun) {
-                    Write-FckLog -Level 'DRYRUN' -Message "PATCH $script:AiIsrpsPath Copilot/Recall -> disabled" -LogFile $Context.LogFile -Silent:$Context.Silent
-                } else {
-                    Invoke-NativeSafe -FilePath 'takeown.exe' -ArgumentList @('/f', $script:AiIsrpsPath, '/a') | Out-Null
-                    Invoke-NativeSafe -FilePath 'icacls.exe' -ArgumentList @($script:AiIsrpsPath, '/grant', '*S-1-5-32-544:F') | Out-Null
-                    Write-Utf8NoBom -Path $script:AiIsrpsPath -Content ($json | ConvertTo-Json -Depth 9)
-                }
+                Set-RegistryValueSafe -Path $script:GamingCopilotKey -Name 'ActivationType' -Type 'DWord' -Value -1 -IgnoreAccessDenied -LogFile $Context.LogFile -Silent:$Context.Silent
+                Set-RegistryValueSafe -Path $script:GamingCopilotKey -Name 'Server' -Type 'String' -Value '' -IgnoreAccessDenied -LogFile $Context.LogFile -Silent:$Context.Silent
                 $applied++
             }
-        } catch {
-            $errors += "ISRPS AI patch warning: $($_.Exception.Message)"
+        } else { $skipped++ }
+    }
+
+    # Patch IntegratedServicesRegionPolicySet.json for Copilot & Recall (shared helper clears region.enabled)
+    try {
+        if (Set-IsrpsPolicyEntries -CommentPatterns @('*CoPilot*', '*Manage Recall*') -State 'disabled' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent) {
+            $applied++
         }
+    } catch {
+        $errors += "ISRPS AI patch warning: $($_.Exception.Message)"
     }
 
     return (New-FckActionResult -Module 'AI' -Applied $applied -Skipped $skipped -Errors $errors)

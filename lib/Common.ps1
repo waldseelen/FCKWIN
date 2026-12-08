@@ -13,8 +13,9 @@ function Write-FckLog {
     $line = "[$ts] [$Level] $Message"
     if ($LogFile) {
         $dir = Split-Path -Parent $LogFile
-        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if ((Test-Path -LiteralPath $LogFile) -and ((Get-Item -LiteralPath $LogFile).Length -gt 2MB)) {
+            Move-Item -LiteralPath $LogFile -Destination "$LogFile.old" -Force -ErrorAction SilentlyContinue
         }
         [System.IO.File]::AppendAllText($LogFile, ($line + [Environment]::NewLine), (New-Object System.Text.UTF8Encoding($false)))
     }
@@ -210,6 +211,12 @@ function Test-IsSystemAccount {
     return ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18')
 }
 
+function Get-FckRealUserProfiles {
+    return @(Get-ChildItem -LiteralPath 'C:\Users' -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notin @('Public', 'Default', 'Default User', 'All Users') } |
+        Select-Object -ExpandProperty FullName)
+}
+
 function Resolve-FckRegistryPaths {
     param([Parameter(Mandatory)][string]$Path)
     if ($Path -notlike 'HKCU:\*' -or -not (Test-IsSystemAccount)) {
@@ -233,7 +240,8 @@ function Get-RegistryValueSafe {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Name
     )
-    $targets = Resolve-FckRegistryPaths -Path $Path
+    $targets = @(Resolve-FckRegistryPaths -Path $Path)
+    if ($targets.Count -eq 0) { return [PSCustomObject]@{ Exists = $false; Value = $null } }
     $first = $targets[0]
     if (-not (Test-Path -LiteralPath $first)) {
         return [PSCustomObject]@{ Exists = $false; Value = $null }
@@ -257,7 +265,7 @@ function Set-RegistryValueSafe {
         [string]$LogFile,
         [switch]$Silent
     )
-    foreach ($target in (Resolve-FckRegistryPaths -Path $Path)) {
+    foreach ($target in @(Resolve-FckRegistryPaths -Path $Path)) {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message "SET REG $target -> $Name ($Type) = $Value" -LogFile $LogFile -Silent:$Silent
             continue
@@ -289,7 +297,7 @@ function Remove-RegistryValueSafe {
         [switch]$Silent
     )
     $removed = $false
-    foreach ($target in (Resolve-FckRegistryPaths -Path $Path)) {
+    foreach ($target in @(Resolve-FckRegistryPaths -Path $Path)) {
         if (-not (Test-Path -LiteralPath $target)) { continue }
         $exists = $false
         try { Get-ItemProperty -LiteralPath $target -Name $Name -ErrorAction Stop | Out-Null; $exists = $true } catch {}
@@ -316,17 +324,17 @@ function Resolve-FckServices {
 
 function Convert-ServiceStartMode {
     param([string]$Mode)
-    switch ($Mode) {
-        'Auto'     { return 'Automatic' }
-        'Manual'   { return 'Manual' }
-        'Disabled' { return 'Disabled' }
-        default    { return $Mode }
-    }
+    switch ($Mode) { 'Auto' { 'Automatic' } 'Manual' { 'Manual' } 'Disabled' { 'Disabled' } default { $Mode } }
 }
 
 function Get-ServiceStartModeSafe {
     param([Parameter(Mandatory)][string]$Name)
-    $svcs = Resolve-FckServices -Name $Name
+    if (-not $Name.Contains('*')) {
+        $v = Get-RegistryValueSafe -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" -Name 'Start'
+        if (-not $v.Exists) { return $null }
+        switch ([int]$v.Value) { 2 { return 'Automatic' } 3 { return 'Manual' } 4 { return 'Disabled' } default { return [string]$v.Value } }
+    }
+    $svcs = @(Resolve-FckServices -Name $Name)
     if ($svcs.Count -eq 0) { return $null }
     foreach ($s in $svcs) {
         $m = Convert-ServiceStartMode -Mode ([string]$s.StartMode)
@@ -336,36 +344,32 @@ function Get-ServiceStartModeSafe {
 }
 
 function Set-ServiceStartModeSafe {
-    param(
-        [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][ValidateSet('Automatic', 'Manual', 'Disabled')][string]$StartType,
-        [switch]$StopIfDisabling,
-        [switch]$DryRun,
-        [string]$LogFile,
-        [switch]$Silent
-    )
-    $svcs = Resolve-FckServices -Name $Name
-    if ($svcs.Count -eq 0) { return $false }
-    $scMode = switch ($StartType) {
-        'Automatic' { 'auto' }
-        'Manual'    { 'demand' }
-        'Disabled'  { 'disabled' }
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidateSet('Automatic', 'Manual', 'Disabled')][string]$StartType, [switch]$StopIfDisabling, [switch]$DryRun, [string]$LogFile, [switch]$Silent)
+    if (-not $Name.Contains('*')) {
+        $fastCur = Get-ServiceStartModeSafe -Name $Name
+        if ($null -eq $fastCur -or $fastCur -eq $StartType) { return $false }
     }
+    $svcs = @(Resolve-FckServices -Name $Name)
+    if ($svcs.Count -eq 0) { return $false }
+    $scMode   = switch ($StartType) { 'Automatic' { 'auto' } 'Manual' { 'demand' } 'Disabled' { 'disabled' } }
+    $startNum = switch ($StartType) { 'Automatic' { 2 } 'Manual' { 3 } 'Disabled' { 4 } }
     $changed = $false
     foreach ($svc in $svcs) {
         $current = Convert-ServiceStartMode -Mode ([string]$svc.StartMode)
         if ($current -eq $StartType) { continue }
-        if ($DryRun) {
-            Write-FckLog -Level 'DRYRUN' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent
-            $changed = $true
-            continue
+        if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent; $changed = $true; continue }
+        if ($StopIfDisabling -and $StartType -eq 'Disabled') { Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue }
+        $scRes = Invoke-NativeSafe -FilePath 'sc.exe' -ArgumentList @('config', $svc.Name, 'start=', $scMode)
+        if ($scRes.ExitCode -eq 0) {
+            Write-FckLog -Level 'APPLY' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent; $changed = $true
+        } else {
+            try {
+                Set-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$($svc.Name)" -Name 'Start' -Value $startNum -Type DWord -ErrorAction Stop
+                Write-FckLog -Level 'APPLY' -Message "SET SERVICE (REG FALLBACK) $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent; $changed = $true
+            } catch {
+                Write-FckLog -Level 'WARN' -Message "SET SERVICE FAILED $($svc.Name) (sc exit=$($scRes.ExitCode)): $($_.Exception.Message)" -LogFile $LogFile -Silent:$Silent
+            }
         }
-        if ($StopIfDisabling -and $StartType -eq 'Disabled') {
-            Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
-        }
-        Invoke-NativeSafe -FilePath 'sc.exe' -ArgumentList @('config', $svc.Name, 'start=', $scMode) | Out-Null
-        Write-FckLog -Level 'APPLY' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent
-        $changed = $true
     }
     return $changed
 }

@@ -2,18 +2,39 @@
 
 Set-StrictMode -Version Latest
 
-$script:EdgeDir       = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge'
-$script:EdgeCoreDir   = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeCore'
-$script:EdgeUpdateDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeUpdate'
-$script:IsrpsPath     = Join-Path $env:SystemRoot 'System32\IntegratedServicesRegionPolicySet.json'
-$script:EdgeIsrpsGuid = '{1bca278a-5d11-4acf-ad2f-f9ab6d7f93a6}'
-$script:EdgeClientUid = '{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}'
-$script:Wv2Guid       = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-$script:OwsDir        = 'C:\ProgramData\FCKWIN\bin'
-$script:EdgeServices  = @('edgeupdate', 'edgeupdatem', 'MicrosoftEdgeElevationService')
+$script:EdgeDir        = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge'
+$script:EdgeCoreDir    = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeCore'
+$script:EdgeUpdateDir  = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeUpdate'
+$script:EdgeWebViewDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView'
+$script:IsrpsPath      = Join-Path $env:SystemRoot 'System32\IntegratedServicesRegionPolicySet.json'
+$script:EdgeIsrpsGuid  = '{1bca278a-5d11-4acf-ad2f-f9ab6d7f93a6}'
+$script:EdgeClientUid  = '{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}'
+$script:Wv2Guid        = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+$script:CopilotUpdGuid = '{F3C4FE00-EFD5-403B-9569-398A20F1BA4A}'
+$script:OwsDir         = 'C:\ProgramData\FCKWIN\bin'
+$script:EdgeServices   = @('edgeupdate', 'edgeupdatem', 'MicrosoftEdgeElevationService')
+$script:EdgeIfeoExes   = @(
+    'MicrosoftEdgeUpdate.exe',
+    'CopilotUpdate.exe',
+    'MicrosoftEdgeUpdateSetup.exe',
+    'MicrosoftEdgeUpdateComRegisterShell64.exe',
+    'MicrosoftEdgeUpdateCore.exe',
+    'MicrosoftEdgeUpdateBroker.exe',
+    'MicrosoftEdgeUpdateOnDemand.exe',
+    'MicrosoftEdgeSetup.exe'
+)
 
 function Get-EdgeRoots {
-    return @($script:EdgeDir, (Join-Path $env:ProgramFiles 'Microsoft\Edge'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge'))
+    $roots = @($script:EdgeDir, (Join-Path $env:ProgramFiles 'Microsoft\Edge'))
+    if (Test-IsSystemAccount) {
+        foreach ($u in @(Get-ChildItem -LiteralPath 'C:\Users' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('Public', 'Default', 'Default User', 'All Users') })) {
+            $p = Join-Path $u.FullName 'AppData\Local\Microsoft\Edge'
+            if (Test-Path -LiteralPath $p) { $roots += $p }
+        }
+    } elseif ($env:LOCALAPPDATA) {
+        $roots += (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge')
+    }
+    return $roots
 }
 
 function Get-ActiveWebView2Version {
@@ -36,7 +57,7 @@ function Get-ActiveWebView2Version {
 
 function Remove-DirectoryForce {
     param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return }
+    if (-not (Test-Path -LiteralPath $Path)) { return $true }
     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $Path) {
         Invoke-NativeSafe -FilePath 'takeown.exe' -ArgumentList @('/f', $Path, '/r', '/d', 'y') | Out-Null
@@ -44,6 +65,10 @@ function Remove-DirectoryForce {
         Invoke-NativeSafe -FilePath 'icacls.exe' -ArgumentList @($Path, '/grant', '*S-1-5-32-544:F', '/t', '/c', '/q') | Out-Null
         Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath $Path) {
+        Invoke-NativeSafe -FilePath 'cmd.exe' -ArgumentList @('/c', 'rd', '/s', '/q', "`"$Path`"") | Out-Null
+    }
+    return (-not (Test-Path -LiteralPath $Path))
 }
 
 function Test-FolderAclLocked {
@@ -52,7 +77,7 @@ function Test-FolderAclLocked {
     try {
         $acl = Get-Acl -LiteralPath $Path
         foreach ($r in $acl.Access) {
-            if ($r.AccessControlType -eq 'Deny' -and $r.IdentityReference.Value -match 'SYSTEM') { return $true }
+            if ($r.AccessControlType -eq 'Deny' -and $r.IdentityReference.Value -match 'TrustedInstaller|S-1-5-80-956008885') { return $true }
         }
     } catch {}
     return $false
@@ -86,9 +111,12 @@ function Set-FolderAclLock {
         }
         $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidUsers, 'ReadAndExecute', $inherit, $prop, 'Allow')))
     } else {
+        # Keep Admins & SYSTEM FullControl so SYSTEM Watchdog never self-deadlocks; deny TrustedInstaller & Users writes
         $acl.SetAccessRuleProtection($true, $false)
-        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmins, 'FullControl', $inherit, $prop, 'Allow')))
-        foreach ($sid in @($sidSystem, $sidTI)) {
+        foreach ($sid in @($sidAdmins, $sidSystem)) {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', $inherit, $prop, 'Allow')))
+        }
+        foreach ($sid in @($sidTI, $sidUsers)) {
             $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'Write,Modify,CreateDirectories,CreateFiles', $inherit, $prop, 'Deny')))
         }
     }
@@ -96,49 +124,90 @@ function Set-FolderAclLock {
     Write-FckLog -Level 'APPLY' -Message "EDGE ACL $verb on $Path" -LogFile $LogFile -Silent:$Silent
 }
 
-function Set-IsrpsEdgeState {
-    param([ValidateSet('enabled', 'disabled')][string]$State, [switch]$DryRun, [string]$LogFile, [switch]$Silent)
+function Set-IsrpsPolicyEntries {
+    param(
+        [string]$Guid,
+        [string[]]$CommentPatterns,
+        [Parameter(Mandatory)][ValidateSet('enabled', 'disabled')][string]$State,
+        [switch]$DryRun,
+        [string]$LogFile,
+        [switch]$Silent
+    )
     if (-not (Test-Path -LiteralPath $script:IsrpsPath)) { return $false }
     $raw = [System.IO.File]::ReadAllText($script:IsrpsPath, [System.Text.Encoding]::UTF8)
     $json = $raw | ConvertFrom-Json
-    $entry = $json.policies | Where-Object { $_.guid -eq $script:EdgeIsrpsGuid } | Select-Object -First 1
-    if (-not $entry -or $entry.defaultState -eq $State) { return $false }
+    $changed = $false
+    foreach ($p in $json.policies) {
+        $match = $false
+        if ($Guid -and $p.PSObject.Properties['guid'] -and $p.guid -eq $Guid) { $match = $true }
+        if (-not $match -and $CommentPatterns) {
+            $c = if ($p.PSObject.Properties['$comment']) { [string]$p.'$comment' } else { '' }
+            foreach ($pat in $CommentPatterns) { if ($c -like $pat) { $match = $true; break } }
+        }
+        if (-not $match) { continue }
+        if ($p.PSObject.Properties['defaultState'] -and $p.defaultState -ne $State) {
+            $p.defaultState = $State
+            $changed = $true
+        }
+        if ($p.PSObject.Properties['conditions'] -and $p.conditions -and $p.conditions.PSObject.Properties['region'] -and $p.conditions.region) {
+            $clearProp = if ($State -eq 'enabled') { 'disabled' } else { 'enabled' }
+            if ($p.conditions.region.PSObject.Properties[$clearProp] -and @($p.conditions.region.$clearProp).Count -gt 0) {
+                $p.conditions.region.$clearProp = @()
+                $changed = $true
+            }
+        }
+    }
+    if (-not $changed) { return $false }
+    $label = if ($Guid) { "guid $Guid" } else { ($CommentPatterns -join ',') }
     if ($DryRun) {
-        Write-FckLog -Level 'DRYRUN' -Message "PATCH $script:IsrpsPath Edge guid -> $State" -LogFile $LogFile -Silent:$Silent
+        Write-FckLog -Level 'DRYRUN' -Message "PATCH $script:IsrpsPath ($label) -> $State" -LogFile $LogFile -Silent:$Silent
         return $true
     }
     Invoke-NativeSafe -FilePath 'takeown.exe' -ArgumentList @('/f', $script:IsrpsPath, '/a') | Out-Null
     Invoke-NativeSafe -FilePath 'icacls.exe' -ArgumentList @($script:IsrpsPath, '/grant', '*S-1-5-32-544:F') | Out-Null
-    $entry.defaultState = $State
     Write-Utf8NoBom -Path $script:IsrpsPath -Content ($json | ConvertTo-Json -Depth 9)
-    Write-FckLog -Level 'APPLY' -Message "PATCH $script:IsrpsPath Edge guid -> $State" -LogFile $LogFile -Silent:$Silent
+    Write-FckLog -Level 'APPLY' -Message "PATCH $script:IsrpsPath ($label) -> $State" -LogFile $LogFile -Silent:$Silent
     return $true
 }
 
+function Set-IsrpsEdgeState {
+    param([ValidateSet('enabled', 'disabled')][string]$State, [switch]$DryRun, [string]$LogFile, [switch]$Silent)
+    return (Set-IsrpsPolicyEntries -Guid $script:EdgeIsrpsGuid -State $State -DryRun:$DryRun -LogFile $LogFile -Silent:$Silent)
+}
+
 function Get-EdgeNonDomainRegEntries {
+    param([bool]$RemoveWebView2 = $false)
     $uid = $script:EdgeClientUid
+    $cop = $script:CopilotUpdGuid
+    $wv2 = $script:Wv2Guid
     $list = @()
     foreach ($root in @('HKLM:\SOFTWARE\Microsoft', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft')) {
         $list += @{ Path = "$root\EdgeUpdate"; Name = 'DoNotUpdateToEdgeWithChromium'; Type = 'DWord'; Value = 1 }
         $list += @{ Path = "$root\EdgeUpdate"; Name = 'UpdaterExperimentationAndConfigurationServiceControl'; Type = 'DWord'; Value = 0 }
+        $list += @{ Path = "$root\EdgeUpdate"; Name = 'AutoUpdateCheckPeriodMinutes'; Type = 'DWord'; Value = 0 }
         $list += @{ Path = "$root\EdgeUpdate"; Name = 'InstallDefault'; Type = 'DWord'; Value = 0 }
+        $list += @{ Path = "$root\EdgeUpdate"; Name = 'UpdateDefault'; Type = 'DWord'; Value = 0 }
         $list += @{ Path = "$root\EdgeUpdate"; Name = "Install$uid"; Type = 'DWord'; Value = 0 }
         $list += @{ Path = "$root\EdgeUpdate"; Name = "EdgePreview$uid"; Type = 'DWord'; Value = 0 }
-        $list += @{ Path = "$root\EdgeUpdate"; Name = "Update$uid"; Type = 'DWord'; Value = 2 }
-        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x64';     Type = 'String'; Value = 'msedge-stable-win-arm64' }
-        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x64-zdp'; Type = 'String'; Value = 'msedge-stable-win-arm64-zdp' }
-        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x86';     Type = 'String'; Value = 'msedge-stable-win-arm64' }
+        $list += @{ Path = "$root\EdgeUpdate"; Name = "Update$uid"; Type = 'DWord'; Value = 0 }
+        $list += @{ Path = "$root\EdgeUpdate"; Name = "Install$cop"; Type = 'DWord'; Value = 0 }
+        $list += @{ Path = "$root\EdgeUpdate"; Name = "Update$cop"; Type = 'DWord'; Value = 0 }
+        if ($RemoveWebView2) {
+            $list += @{ Path = "$root\EdgeUpdate"; Name = "Install$wv2"; Type = 'DWord'; Value = 0 }
+            $list += @{ Path = "$root\EdgeUpdate"; Name = "Update$wv2"; Type = 'DWord'; Value = 0 }
+        }
+        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x64';          Type = 'String'; Value = 'msedge-stable-win-arm64' }
+        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x64-zdp';      Type = 'String'; Value = 'msedge-stable-win-arm64-zdp' }
+        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x64-critical'; Type = 'String'; Value = 'msedge-stable-win-arm64-critical' }
+        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x86';          Type = 'String'; Value = 'msedge-stable-win-arm64' }
+        $list += @{ Path = "$root\EdgeUpdateDev\CdpNames"; Name = 'msedge-stable-win-x86-zdp';      Type = 'String'; Value = 'msedge-stable-win-arm64-zdp' }
         $list += @{ Path = "$root\MicrosoftEdge\Main";         Name = 'AllowPrelaunch';     Type = 'DWord'; Value = 0 }
         $list += @{ Path = "$root\MicrosoftEdge\TabPreloader"; Name = 'AllowTabPreloading'; Type = 'DWord'; Value = 0 }
-        foreach ($trg in @('on-os-upgrade', 'on-logon', 'on-logon-autolaunch', 'on-logon-startup-boost')) {
-            $cmdKey = "$root\EdgeUpdate\Clients\$uid\Commands\$trg"
-            $list += @{ Path = $cmdKey; Name = 'AutoRunOnLogon';     Type = 'DWord'; Value = 0 }
-            $list += @{ Path = $cmdKey; Name = 'AutoRunOnOSUpgrade'; Type = 'DWord'; Value = 0 }
-            $list += @{ Path = $cmdKey; Name = 'Enabled';            Type = 'DWord'; Value = 0 }
-        }
     }
     $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{9459C573-B17A-45AE-9F64-1857B5D58CEE}'; Name = 'IsInstalled'; Type = 'DWord'; Value = 0 }
-    $list += @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\MicrosoftEdgeUpdate.exe'; Name = 'Debugger'; Type = 'String'; Value = 'rundll32.exe' }
+    foreach ($exe in $script:EdgeIfeoExes) {
+        $list += @{ Path = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe"; Name = 'Debugger'; Type = 'String'; Value = 'rundll32.exe' }
+    }
     return $list
 }
 

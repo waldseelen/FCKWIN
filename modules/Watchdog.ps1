@@ -49,13 +49,22 @@ function Invoke-Watchdog {
 
     if ($DryRun) {
         Write-FckLog -Level 'DRYRUN' -Message "DEPLOY FCKWIN runtime -> $script:DeployRoot (ACL-locked)" -LogFile $Context.LogFile -Silent:$Context.Silent
-        Write-FckLog -Level 'DRYRUN' -Message "REGISTER SYSTEM Task $script:TaskFolder\$script:TaskName (Daily $dailyTime + WU Event ID 19/20)" -LogFile $Context.LogFile -Silent:$Context.Silent
+        Write-FckLog -Level 'DRYRUN' -Message "REGISTER SYSTEM Task $script:TaskFolder\$script:TaskName (Daily $dailyTime + Logon +1m + WU Event ID 19/20)" -LogFile $Context.LogFile -Silent:$Context.Silent
         return (New-FckActionResult -Module 'Watchdog' -Applied 2)
     }
 
+    # Warn if 0 enforcement modules are enabled so Watchdog is never deployed dead
+    $enabledCount = 0
+    foreach ($p in $Context.Profile.modules.PSObject.Properties) {
+        if ($p.Name -ne 'watchdog' -and $p.Name -ne 'maintenance' -and $p.Value.enabled) { $enabledCount++ }
+    }
+    if ($enabledCount -eq 0) {
+        Write-FckLog -Level 'WARN' -Message 'Watchdog warning: 0 enforcement modules are enabled in profile.json! Enable modules (e.g. Edge) so Watchdog actually heals drift.' -LogFile $Context.LogFile -Silent:$Context.Silent
+    }
+
     # 1. Deploy runtime scripts & config into ACL-locked C:\ProgramData\FCKWIN
-    if (-not (Test-Path -LiteralPath $script:DeployRoot)) {
-        New-Item -ItemType Directory -Path $script:DeployRoot -Force | Out-Null
+    foreach ($dir in @($script:DeployRoot, (Join-Path $script:DeployRoot 'logs'))) {
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     }
     if ($Context.RootDir.TrimEnd('\') -ine $script:DeployRoot.TrimEnd('\')) {
         Copy-Item -LiteralPath (Join-Path $Context.RootDir 'fckwin.ps1') -Destination (Join-Path $script:DeployRoot 'fckwin.ps1') -Force
@@ -97,7 +106,12 @@ function Invoke-Watchdog {
     $tDaily.DaysInterval = 1
     $tDaily.Enabled = $true
 
-    # Trigger 2: WindowsUpdateClient Event ID 19 (install success) / 20 (install failure)
+    # Trigger 2: Logon (+1 min delay) so any overnight/reboot CBS resurrection is killed immediately
+    $tLogon = $td.Triggers.Create(9) # TASK_TRIGGER_LOGON
+    $tLogon.Delay = 'PT1M'
+    $tLogon.Enabled = $true
+
+    # Trigger 3: WindowsUpdateClient Event ID 19 (install success) / 20 (install failure)
     if ($cfg.onWindowsUpdateEvent) {
         $tEvent = $td.Triggers.Create(0) # TASK_TRIGGER_EVENT
         $tEvent.Subscription = "<QueryList><Query Id='0' Path='System'><Select Path='System'>*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and (EventID=19 or EventID=20)]]</Select></Query></QueryList>"
@@ -110,7 +124,7 @@ function Invoke-Watchdog {
     $action.Arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script:DeployRoot\fckwin.ps1`" -Apply -Silent"
 
     $folder.RegisterTaskDefinition($script:TaskName, $td, 6, 'SYSTEM', $null, 5) | Out-Null
-    Write-FckLog -Level 'APPLY' -Message "Watchdog installed: $script:TaskFolder\$script:TaskName (Daily $dailyTime + WU Event 19/20)" -LogFile $Context.LogFile -Silent:$Context.Silent
+    Write-FckLog -Level 'APPLY' -Message "Watchdog installed: $script:TaskFolder\$script:TaskName (Daily $dailyTime + Logon +1m + WU Event 19/20)" -LogFile $Context.LogFile -Silent:$Context.Silent
     return (New-FckActionResult -Module 'Watchdog' -Applied 2)
 }
 

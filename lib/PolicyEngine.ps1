@@ -217,7 +217,7 @@ function Get-ModulePolicyEntries {
 function Test-PolicyEntries {
     param([Parameter(Mandatory)]$Context, [Parameter(Mandatory)][string]$ModuleName)
     $drifts = @()
-    foreach ($e in (Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName)) {
+    foreach ($e in @(Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName)) {
         $cur = Get-RegistryValueSafe -Path $e.path -Name $e.name
         if (-not $cur.Exists -or ([string]$cur.Value -ne [string]$e.value)) {
             $drifts += "Policy [$($e.id)] $($e.path)\$($e.name) != $($e.value)"
@@ -232,7 +232,7 @@ function Invoke-PolicyEntries {
         [Parameter(Mandatory)][string]$ModuleName,
         [switch]$DryRun
     )
-    $entries = Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName
+    $entries = @(Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName)
     $applied = 0
     $skipped = 0
     foreach ($e in $entries) {
@@ -257,7 +257,7 @@ function Undo-PolicyEntries {
         [Parameter(Mandatory)][string]$ModuleName,
         [switch]$DryRun
     )
-    $entries = Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName
+    $entries = @(Get-ModulePolicyEntries -Context $Context -ModuleName $ModuleName)
     $reverted = 0
     foreach ($e in $entries) {
         $ign = [bool]($e.PSObject.Properties['ignoreAccessDenied'] -and $e.ignoreAccessDenied)
@@ -270,7 +270,9 @@ function Undo-PolicyEntries {
             $reverted++
         }
     }
-    Sync-GpeditPolicies -Context $Context -Entries $entries -Remove -DryRun:$DryRun
+    if ($entries.Count -gt 0) {
+        Sync-GpeditPolicies -Context $Context -Entries $entries -Remove -DryRun:$DryRun
+    }
     return $reverted
 }
 

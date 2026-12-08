@@ -68,7 +68,6 @@
       "Microsoft.MicrosoftTeamsforSurfaceHub",
       "Microsoft.SkypeApp",
       "Microsoft.People",
-      "Microsoft.Windows.PeopleExperienceHost",
       "Microsoft.Messaging",
       "Microsoft.YourPhone",
       "MicrosoftWindows.CrossDevice",
@@ -110,8 +109,7 @@
       "Microsoft.WindowsBackup",
       "Microsoft.Whiteboard",
       "Microsoft.NetworkSpeedTest",
-      "Microsoft.MicrosoftPowerBIForWindows",
-      "Microsoft.Windows.SecureAssessmentBrowser"
+      "Microsoft.MicrosoftPowerBIForWindows"
     ],
     "oemPromos": [
       "king.com.",

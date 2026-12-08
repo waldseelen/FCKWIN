@@ -118,11 +118,25 @@ function Invoke-Appx {
 
     foreach ($i in $m.Installed) {
         if ($DryRun) {
-            Write-FckLog -Level 'DRYRUN' -Message "REMOVE Appx (-AllUsers): $($i.PackageFullName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            Write-FckLog -Level 'DRYRUN' -Message "REMOVE Appx (-AllUsers + Deprovisioned lock): $($i.PackageFullName)" -LogFile $Context.LogFile -Silent:$Context.Silent
         } else {
             try {
                 Write-FckLog -Level 'APPLY' -Message "REMOVE Appx (-AllUsers): $($i.Name)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                if ($i.PackageFamilyName) {
+                    Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/Online', '/Set-NonRemovableAppPolicy', "/PackageFamily:$($i.PackageFamilyName)", '/NonRemovable:0') | Out-Null
+                    $deprovKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Deprovisioned\$($i.PackageFamilyName)"
+                    if (-not (Test-Path -LiteralPath $deprovKey)) {
+                        New-Item -Path $deprovKey -Force -ErrorAction SilentlyContinue | Out-Null
+                    }
+                }
                 Remove-AppxPackage -Package $i.PackageFullName -AllUsers -ErrorAction Stop | Out-Null
+                # Verify removal; if still present (e.g. Microsoft.Edge.GameAssist), retry in current-user context
+                if (Get-AppxPackage -AllUsers -Name $i.Name -ErrorAction SilentlyContinue) {
+                    Remove-AppxPackage -Package $i.PackageFullName -ErrorAction SilentlyContinue | Out-Null
+                }
+                if (Get-AppxPackage -AllUsers -Name $i.Name -ErrorAction SilentlyContinue) {
+                    $errors += "Remove-AppxPackage verification failed (still installed): $($i.Name)"
+                }
             } catch {
                 $errors += "Remove-AppxPackage failed ($($i.Name)): $($_.Exception.Message)"
             }
@@ -130,13 +144,18 @@ function Invoke-Appx {
         $applied++
     }
 
-    # Block OOBE Outlook & DevHome re-provisioning (tiny11 / Atlas / ReviOS pattern)
+    # Block OOBE Outlook & DevHome re-provisioning (idempotent)
     foreach ($oobeKey in @('DevHomeUpdate', 'OutlookUpdate')) {
         $uPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Orchestrator\UScheduler\$oobeKey"
         $oPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Orchestrator\UScheduler_Oobe\$oobeKey"
-        Set-RegistryValueSafe -Path $uPath -Name 'workCompleted' -Type 'DWord' -Value 1 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        $cur = Get-RegistryValueSafe -Path $uPath -Name 'workCompleted'
+        if (-not $cur.Exists -or ([int]$cur.Value -ne 1)) {
+            Set-RegistryValueSafe -Path $uPath -Name 'workCompleted' -Type 'DWord' -Value 1 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+            $applied++
+        } else { $skipped++ }
         if (-not $DryRun -and (Test-Path -LiteralPath $oPath)) {
             Remove-Item -LiteralPath $oPath -Recurse -Force -ErrorAction SilentlyContinue
+            $applied++
         }
     }
 
@@ -147,19 +166,29 @@ function Invoke-Appx {
                 $applied++
             }
         }
-        foreach ($tk in (Get-XboxTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
+        foreach ($tk in @(Get-XboxTasks -Context $Context | Where-Object { $_.State -ne 'Disabled' })) {
             if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent }
             else {
-                Disable-ScheduledTask -TaskPath $tk.TaskPath -TaskName $tk.TaskName -ErrorAction SilentlyContinue | Out-Null
-                Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                try {
+                    Disable-ScheduledTask -TaskPath $tk.TaskPath -TaskName $tk.TaskName -ErrorAction Stop | Out-Null
+                    Write-FckLog -Level 'APPLY' -Message "DISABLE TASK $($tk.TaskPath)$($tk.TaskName)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                } catch {
+                    Write-FckLog -Level 'WARN' -Message "DISABLE TASK FAILED $($tk.TaskPath)$($tk.TaskName): $($_.Exception.Message)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                }
             }
             $applied++
         }
-        Set-RegistryValueSafe -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
-        Set-RegistryValueSafe -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -Type 'DWord' -Value 0 -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
-        # Suppress 'You'll need a new app to open this ms-gamebar link' dialog
-        Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Classes\ms-gamebar' -Name 'NoOpenWith' -Type 'String' -Value '' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
-        Set-RegistryValueSafe -Path 'HKCU:\SOFTWARE\Classes\ms-gamebar\shell\open\command' -Name '(Default)' -Type 'String' -Value 'cmd.exe /c exit 0' -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+        foreach ($gb in @(
+            @{ Path = 'HKCU:\System\GameConfigStore'; Name = 'GameDVR_Enabled'; Type = 'DWord'; Value = 0 },
+            @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR'; Name = 'AllowGameDVR'; Type = 'DWord'; Value = 0 },
+            @{ Path = 'HKCU:\SOFTWARE\Classes\ms-gamebar'; Name = 'NoOpenWith'; Type = 'String'; Value = '' },
+            @{ Path = 'HKCU:\SOFTWARE\Classes\ms-gamebar\shell\open\command'; Name = '(Default)'; Type = 'String'; Value = 'cmd.exe /c exit 0' }
+        )) {
+            $cur = Get-RegistryValueSafe -Path $gb.Path -Name $gb.Name
+            if ($cur.Exists -and ([string]$cur.Value -eq [string]$gb.Value)) { $skipped++; continue }
+            Set-RegistryValueSafe -Path $gb.Path -Name $gb.Name -Type $gb.Type -Value $gb.Value -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent
+            $applied++
+        }
     }
 
     # Disable legacy WorkFolders-Client & Steps Recorder bloat

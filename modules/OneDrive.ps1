@@ -140,24 +140,28 @@ function Invoke-OneDrive {
         }
     }
 
-    # 3. Remove Explorer CLSID & Namespace
-    foreach ($p in @($script:OdNsPath, $script:OdClsidCr, $script:OdClsidWow, 'HKCU:\Software\Microsoft\OneDrive')) {
-        if (Test-Path -LiteralPath $p) {
-            if ($DryRun) {
-                Write-FckLog -Level 'DRYRUN' -Message "DELETE REG KEY $p" -LogFile $Context.LogFile -Silent:$Context.Silent
-            } else {
-                Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
-                Write-FckLog -Level 'APPLY' -Message "DELETE REG KEY $p" -LogFile $Context.LogFile -Silent:$Context.Silent
+    # 3. Remove Explorer CLSID & Namespace (SYSTEM-safe via Resolve-FckRegistryPaths)
+    foreach ($rawPath in @($script:OdNsPath, $script:OdClsidCr, $script:OdClsidWow, 'HKCU:\Software\Microsoft\OneDrive')) {
+        foreach ($p in @(Resolve-FckRegistryPaths -Path $rawPath)) {
+            if (Test-Path -LiteralPath $p) {
+                if ($DryRun) {
+                    Write-FckLog -Level 'DRYRUN' -Message "DELETE REG KEY $p" -LogFile $Context.LogFile -Silent:$Context.Silent
+                } else {
+                    Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+                    Write-FckLog -Level 'APPLY' -Message "DELETE REG KEY $p" -LogFile $Context.LogFile -Silent:$Context.Silent
+                }
+                $applied++
             }
-            $applied++
         }
     }
 
-    # 4. Clean OneDriveSetup from Default User Run key
-    Invoke-WithDefaultUserHive -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent -Action {
-        param($psRoot)
-        $runKey = "$psRoot\Software\Microsoft\Windows\CurrentVersion\Run"
-        Remove-RegistryValueSafe -Path $runKey -Name 'OneDriveSetup' | Out-Null
+    # 4. Clean OneDriveSetup from Default User Run key only when OneDrive changes occurred
+    if ($applied -gt 0) {
+        Invoke-WithDefaultUserHive -DryRun:$DryRun -LogFile $Context.LogFile -Silent:$Context.Silent -Action {
+            param($psRoot)
+            $runKey = "$psRoot\Software\Microsoft\Windows\CurrentVersion\Run"
+            Remove-RegistryValueSafe -Path $runKey -Name 'OneDriveSetup' | Out-Null
+        }
     }
 
     return (New-FckActionResult -Module 'OneDrive' -Applied $applied -Skipped $skipped -Errors $errors)

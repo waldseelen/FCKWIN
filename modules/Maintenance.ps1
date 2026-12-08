@@ -56,11 +56,21 @@ function Invoke-Maintenance {
     if ($cfg.dismComponentCleanup) {
         if ($DryRun) {
             Write-FckLog -Level 'DRYRUN' -Message 'RUN dism.exe /Online /Cleanup-Image /StartComponentCleanup /NoRestart' -LogFile $Context.LogFile -Silent:$Context.Silent
+            $applied++
         } else {
             Write-FckLog -Level 'INFO' -Message 'Running DISM /StartComponentCleanup (may take 1-3 minutes)...' -LogFile $Context.LogFile -Silent:$Context.Silent
-            Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/Online', '/Cleanup-Image', '/StartComponentCleanup', '/NoRestart') | Out-Null
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $dismRes = Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/Online', '/Cleanup-Image', '/StartComponentCleanup', '/NoRestart')
+            $sw.Stop()
+            $sec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+            if ($dismRes.ExitCode -eq 0) {
+                Write-FckLog -Level 'APPLY' -Message "DISM /StartComponentCleanup succeeded (exit=0, ${sec}s)" -LogFile $Context.LogFile -Silent:$Context.Silent
+                $applied++
+            } else {
+                $summary = ($dismRes.Lines | Select-Object -Last 3) -join ' | '
+                $errors += "DISM /StartComponentCleanup failed (exit=$($dismRes.ExitCode), ${sec}s): $summary"
+            }
         }
-        $applied++
     }
 
     # Optional Windows Update download cache reset (stops wuauserv/bits cleanly and restarts them)

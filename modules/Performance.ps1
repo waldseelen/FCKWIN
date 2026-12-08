@@ -87,14 +87,23 @@ function Invoke-Performance {
     }
 
     if ($cfg.ntfsWriteReduction) {
-        if ($DryRun) {
-            Write-FckLog -Level 'DRYRUN' -Message 'NTFS: fsutil disablelastaccess=1 & 8dot3name=1' -LogFile $Context.LogFile -Silent:$Context.Silent
+        $fsKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
+        $la = Get-RegistryValueSafe -Path $fsKey -Name 'NtfsDisableLastAccessUpdate'
+        $s8 = Get-RegistryValueSafe -Path $fsKey -Name 'NtfsDisable8dot3NameCreation'
+        $laOk = $la.Exists -and (([int]$la.Value -band 1) -eq 1)
+        $s8Ok = $s8.Exists -and ([int]$s8.Value -eq 1)
+        if ($laOk -and $s8Ok) {
+            $skipped++
         } else {
-            Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('behavior', 'set', 'disablelastaccess', '1') | Out-Null
-            Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('8dot3name', 'set', '1') | Out-Null
-            Write-FckLog -Level 'APPLY' -Message 'NTFS: fsutil disablelastaccess=1 & 8dot3name=1' -LogFile $Context.LogFile -Silent:$Context.Silent
+            if ($DryRun) {
+                Write-FckLog -Level 'DRYRUN' -Message 'NTFS: fsutil disablelastaccess=1 & 8dot3name=1' -LogFile $Context.LogFile -Silent:$Context.Silent
+            } else {
+                Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('behavior', 'set', 'disablelastaccess', '1') | Out-Null
+                Invoke-NativeSafe -FilePath 'fsutil.exe' -ArgumentList @('8dot3name', 'set', '1') | Out-Null
+                Write-FckLog -Level 'APPLY' -Message 'NTFS: fsutil disablelastaccess=1 & 8dot3name=1' -LogFile $Context.LogFile -Silent:$Context.Silent
+            }
+            $applied++
         }
-        $applied++
     }
 
     return (New-FckActionResult -Module 'Performance' -Applied $applied -Skipped $skipped)
