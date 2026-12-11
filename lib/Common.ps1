@@ -358,7 +358,9 @@ function Set-ServiceStartModeSafe {
         $current = Convert-ServiceStartMode -Mode ([string]$svc.StartMode)
         if ($current -eq $StartType) { continue }
         if ($DryRun) { Write-FckLog -Level 'DRYRUN' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent; $changed = $true; continue }
-        if ($StopIfDisabling -and $StartType -eq 'Disabled') { Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue }
+        if ($StopIfDisabling -and $StartType -eq 'Disabled') {
+            try { $sc = [System.ServiceProcess.ServiceController]::new($svc.Name); if ($sc.Status -ne 'Stopped') { $sc.Stop(); $sc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(8)) }; $sc.Dispose() } catch {}
+        }
         $scRes = Invoke-NativeSafe -FilePath 'sc.exe' -ArgumentList @('config', $svc.Name, 'start=', $scMode)
         if ($scRes.ExitCode -eq 0) {
             Write-FckLog -Level 'APPLY' -Message "SET SERVICE $($svc.Name) : $current -> $StartType" -LogFile $LogFile -Silent:$Silent; $changed = $true

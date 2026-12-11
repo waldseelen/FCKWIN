@@ -65,7 +65,8 @@ function Invoke-OneDrive {
             Write-FckLog -Level 'APPLY' -Message 'KILL OneDrive.exe & run OneDriveSetup.exe /uninstall' -LogFile $Context.LogFile -Silent:$Context.Silent
             Get-Process -Name 'OneDrive' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             foreach ($s in $setups) {
-                Invoke-NativeSafe -FilePath $s -ArgumentList @('/uninstall') | Out-Null
+                $ur = Invoke-ProcessWithTimeout -FilePath $s -ArgumentList '/uninstall' -TimeoutSeconds 60
+                if ($ur.TimedOut) { Write-FckLog -Level 'WARN' -Message "OneDriveSetup /uninstall timed out (60s): $s" -LogFile $Context.LogFile -Silent:$Context.Silent }
             }
             Get-ScheduledTask -TaskName 'OneDrive*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
             Remove-RegistryValueSafe -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive' | Out-Null
@@ -168,10 +169,22 @@ function Invoke-OneDrive {
 }
 
 function Undo-OneDrive {
-    param([Parameter(Mandatory)]$Context, [switch]$DryRun)
+    param([Parameter(Mandatory)]$Context, [switch]$DryRun, [switch]$Reinstall)
     $reverted = Undo-PolicyEntries -Context $Context -ModuleName 'oneDrive' -DryRun:$DryRun
     if (-not $DryRun) {
-        Write-FckLog -Level 'INFO' -Message 'OneDrive policies reverted. Reinstall via: winget install Microsoft.OneDrive' -LogFile $Context.LogFile -Silent:$Context.Silent
+        $doReinstall = [bool]$Reinstall
+        if (-not $doReinstall -and -not $Context.Silent) {
+            $ans = (Read-Host 'Reinstall Microsoft OneDrive now via winget? [y/N]').Trim()
+            if ($ans -ieq 'y') { $doReinstall = $true }
+        }
+        if ($doReinstall -and (Get-Command 'winget.exe' -ErrorAction SilentlyContinue)) {
+            Write-FckLog -Level 'UNDO' -Message 'Reinstalling Microsoft.OneDrive via winget...' -LogFile $Context.LogFile -Silent:$Context.Silent
+            $wArgs = @('install', '--id', 'Microsoft.OneDrive', '--exact', '--accept-package-agreements', '--accept-source-agreements')
+            if ($Context.Silent) { Invoke-NativeSafe -FilePath 'winget.exe' -ArgumentList $wArgs | Out-Null } else { & winget.exe @wArgs }
+            $reverted++
+        } else {
+            Write-FckLog -Level 'INFO' -Message 'OneDrive policies reverted.' -LogFile $Context.LogFile -Silent:$Context.Silent
+        }
     }
     return (New-FckActionResult -Module 'OneDrive' -Applied $reverted)
 }

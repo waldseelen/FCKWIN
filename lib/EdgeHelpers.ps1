@@ -55,6 +55,20 @@ function Get-ActiveWebView2Version {
     return $null
 }
 
+function Invoke-ProcessWithTimeout {
+    param([Parameter(Mandatory)][string]$FilePath, [string]$ArgumentList = '', [int]$TimeoutSeconds = 90)
+    try {
+        $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -WindowStyle Hidden -PassThru -ErrorAction Stop
+        if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $p.Kill() } catch {}
+            return [PSCustomObject]@{ TimedOut = $true; ExitCode = -1 }
+        }
+        return [PSCustomObject]@{ TimedOut = $false; ExitCode = $p.ExitCode }
+    } catch {
+        return [PSCustomObject]@{ TimedOut = $false; ExitCode = -1 }
+    }
+}
+
 function Remove-DirectoryForce {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $true }
@@ -75,7 +89,7 @@ function Test-FolderAclLocked {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     try {
-        $acl = Get-Acl -LiteralPath $Path
+        $acl = [System.IO.Directory]::GetAccessControl($Path)
         foreach ($r in $acl.Access) {
             if ($r.AccessControlType -eq 'Deny' -and $r.IdentityReference.Value -match 'TrustedInstaller|S-1-5-80-956008885') { return $true }
         }
@@ -120,7 +134,7 @@ function Set-FolderAclLock {
             $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'Write,Modify,CreateDirectories,CreateFiles', $inherit, $prop, 'Deny')))
         }
     }
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    [System.IO.Directory]::SetAccessControl($Path, $acl)
     Write-FckLog -Level 'APPLY' -Message "EDGE ACL $verb on $Path" -LogFile $LogFile -Silent:$Silent
 }
 

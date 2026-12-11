@@ -24,7 +24,7 @@ function Set-ProgramDataAclLock {
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidSystem, 'FullControl', $inherit, $prop, 'Allow')))
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidAdmins, 'FullControl', $inherit, $prop, 'Allow')))
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sidUsers,  'ReadAndExecute', $inherit, $prop, 'Allow')))
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    [System.IO.Directory]::SetAccessControl($Path, $acl)
 }
 
 function Test-Watchdog {

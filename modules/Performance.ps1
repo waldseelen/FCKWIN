@@ -90,8 +90,8 @@ function Invoke-Performance {
         $fsKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
         $la = Get-RegistryValueSafe -Path $fsKey -Name 'NtfsDisableLastAccessUpdate'
         $s8 = Get-RegistryValueSafe -Path $fsKey -Name 'NtfsDisable8dot3NameCreation'
-        $laOk = $la.Exists -and (([int]$la.Value -band 1) -eq 1)
-        $s8Ok = $s8.Exists -and ([int]$s8.Value -eq 1)
+        $laOk = $la.Exists -and (([uint32]$la.Value -band [uint32]1) -eq 1)
+        $s8Ok = $s8.Exists -and ([uint32]$s8.Value -eq 1)
         if ($laOk -and $s8Ok) {
             $skipped++
         } else {

@@ -7,7 +7,7 @@
     "modules":  {
                     "edge":  {
                                  "enabled":  true,
-                                 "removeWebView2":  true,
+                                 "removeWebView2":  false,
                                  "folderLock":  true,
                                  "openWebSearchRedirect":  true,
                                  "patchRegionPolicyJson":  true

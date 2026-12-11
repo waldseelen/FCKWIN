@@ -8,6 +8,8 @@ param(
     [switch]$Apply,
     [switch]$Undo,
     [switch]$UnlockEdge,
+    [switch]$InstallWebView2,
+    [switch]$RemoveWebView2,
     [switch]$InstallWatchdog,
     [switch]$RemoveWatchdog,
     [switch]$Silent,
@@ -81,11 +83,13 @@ function Get-FckLiveStatus {
     $edgePresent = (Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'))
     $updPresent  = (Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe')) -or
                    (Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeUpdate\CopilotUpdate.exe'))
+    $wv2Present  = (Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'))
     $wdTask = Get-ScheduledTask -TaskPath '\FCKWIN\' -TaskName 'SelfHeal' -ErrorAction SilentlyContinue
     $wdState = if ($wdTask -and $wdTask.State -ne 'Disabled') { 'ACTIVE' } elseif ($wdTask) { 'DISABLED' } else { 'NOT INSTALLED' }
     return [PSCustomObject]@{
-        Edge       = if ($edgePresent) { 'PRESENT' } else { 'PURGED' }
-        EdgeUpdate = if ($updPresent)  { 'ACTIVE' }  else { 'KILLED' }
+        Edge       = if ($edgePresent) { 'PRESENT' }   else { 'PURGED' }
+        EdgeUpdate = if ($updPresent)  { 'ACTIVE' }    else { 'KILLED' }
+        WebView2   = if ($wv2Present)  { 'INSTALLED' } else { 'PURGED' }
         Watchdog   = $wdState
     }
 }
@@ -231,7 +235,7 @@ function Show-FckMenu {
         Write-Host -NoNewline ' | EdgeUpdate: ' -ForegroundColor DarkGray
         Write-Host -NoNewline $st.EdgeUpdate -ForegroundColor $(if ($st.EdgeUpdate -eq 'KILLED') { 'Green' } else { 'Red' })
         Write-Host -NoNewline ' | WebView2: ' -ForegroundColor DarkGray
-        Write-Host -NoNewline $wvMode -ForegroundColor $(if ($wvMode -eq 'REMOVE') { 'Yellow' } else { 'Cyan' })
+        Write-Host -NoNewline "$($st.WebView2) ($wvMode)" -ForegroundColor $(if ($st.WebView2 -eq 'INSTALLED') { 'Cyan' } else { 'Yellow' })
         Write-Host -NoNewline ' | Watchdog: ' -ForegroundColor DarkGray
         Write-Host $st.Watchdog -ForegroundColor $(if ($st.Watchdog -eq 'ACTIVE') { 'Green' } else { 'Red' })
         Write-Host '==============================================================================' -ForegroundColor Cyan
@@ -250,7 +254,8 @@ function Show-FckMenu {
         Write-Host ' Actions:' -ForegroundColor White
         Write-Host '  [A] Audit (read-only)         | [D] DryRun (simulate)          | [P] Apply (backup + enforce)' -ForegroundColor Yellow
         Write-Host '  [N] Run Now (drift cleanup)   | [M] Maintenance (DISM/Temp)    | [U] Undo (revert)' -ForegroundColor Green
-        Write-Host '  [E] Unlock Edge (WU recovery) | [V] Toggle WebView2 (RM/KEEP)  | [W] Install / [R] Remove Watchdog' -ForegroundColor Cyan
+        $vLabel = if ($st.WebView2 -eq 'INSTALLED') { '[V] Remove WebView2' } else { '[V] Install WebView2 (No Edge)' }
+        Write-Host ("  [E] Unlock Edge (WU recovery) | {0,-30} | [W] Install / [R] Remove Watchdog" -f $vLabel) -ForegroundColor Cyan
         Write-Host '  [+] Enable All Modules        | [-] Disable All Modules        | [Q] Quit' -ForegroundColor Gray
         Write-Host ''
         $rawChoice = (Read-Host 'Select option').Trim()
@@ -304,8 +309,12 @@ function Show-FckMenu {
                 }
                 'E' { Unlock-EdgeForUpdate -Context $Context; Read-Host 'Press Enter to continue' | Out-Null }
                 'V' {
-                    $Context.Profile.modules.edge.removeWebView2 = -not [bool]$Context.Profile.modules.edge.removeWebView2
-                    Save-FckProfile -Context $Context
+                    if ($st.WebView2 -eq 'INSTALLED') {
+                        Remove-WebView2Only -Context $Context | Out-Null
+                    } else {
+                        Install-WebView2Only -Context $Context | Out-Null
+                    }
+                    Read-Host 'Press Enter to continue' | Out-Null
                 }
                 'W' { Invoke-Watchdog -Context $Context | Out-Null; Read-Host 'Press Enter to continue' | Out-Null }
                 'R' { Undo-Watchdog -Context $Context | Out-Null; Read-Host 'Press Enter to continue' | Out-Null }
@@ -331,12 +340,16 @@ if (-not (Test-IsAdmin)) {
 $ctx = New-FckContext
 $mutex = $null
 try {
-    $isMutating = $Apply -or $Undo -or $UnlockEdge -or $InstallWatchdog -or $RemoveWatchdog
+    $isMutating = $Apply -or $Undo -or $UnlockEdge -or $InstallWebView2 -or $RemoveWebView2 -or $InstallWatchdog -or $RemoveWatchdog
     if ($isMutating -and -not $DryRun) {
         $mutex = Enter-FckMutex
     }
 
-    if ($UnlockEdge) {
+    if ($InstallWebView2) {
+        Install-WebView2Only -Context $ctx -DryRun:$DryRun | Out-Null
+    } elseif ($RemoveWebView2) {
+        Remove-WebView2Only -Context $ctx -DryRun:$DryRun | Out-Null
+    } elseif ($UnlockEdge) {
         Unlock-EdgeForUpdate -Context $ctx -DryRun:$DryRun
     } elseif ($InstallWatchdog) {
         Invoke-Watchdog -Context $ctx -DryRun:$DryRun | Out-Null

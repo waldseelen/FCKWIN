@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions
+set "PSModulePath="
 title FCKWIN - Windows Debloat ^& Self-Healing
 cd /d "%~dp0"
 
@@ -46,14 +47,18 @@ if /I "%~1"=="--install-watchdog" set "PS_ARGS=%PS_ARGS% -InstallWatchdog"
 if /I "%~1"=="-InstallWatchdog"   set "PS_ARGS=%PS_ARGS% -InstallWatchdog"
 if /I "%~1"=="--remove-watchdog"  set "PS_ARGS=%PS_ARGS% -RemoveWatchdog"
 if /I "%~1"=="-RemoveWatchdog"    set "PS_ARGS=%PS_ARGS% -RemoveWatchdog"
+if /I "%~1"=="--install-webview2" set "PS_ARGS=%PS_ARGS% -InstallWebView2"
+if /I "%~1"=="-InstallWebView2"   set "PS_ARGS=%PS_ARGS% -InstallWebView2"
+if /I "%~1"=="--remove-webview2"  set "PS_ARGS=%PS_ARGS% -RemoveWebView2"
+if /I "%~1"=="-RemoveWebView2"    set "PS_ARGS=%PS_ARGS% -RemoveWebView2"
 if /I "%~1"=="--maintenance"      set "PS_ARGS=%PS_ARGS% -Apply -Module Maintenance"
 if /I "%~1"=="--module" (
+    set "PS_ARGS=%PS_ARGS% -Module %~2"
     shift
-    set "PS_ARGS=%PS_ARGS% -Module %~1"
 )
 if /I "%~1"=="-Module" (
+    set "PS_ARGS=%PS_ARGS% -Module %~2"
     shift
-    set "PS_ARGS=%PS_ARGS% -Module %~1"
 )
 shift
 goto parse_args

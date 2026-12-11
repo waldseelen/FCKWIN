@@ -60,15 +60,23 @@ function Invoke-Maintenance {
         } else {
             Write-FckLog -Level 'INFO' -Message 'Running DISM /StartComponentCleanup (may take 1-3 minutes)...' -LogFile $Context.LogFile -Silent:$Context.Silent
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $dismRes = Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList @('/Online', '/Cleanup-Image', '/StartComponentCleanup', '/NoRestart')
+            $dismArgs = @('/Online', '/Cleanup-Image', '/StartComponentCleanup', '/NoRestart')
+            $dismExit = 0; $dismSummary = ''
+            if ($Context.Silent) {
+                $dismRes = Invoke-NativeSafe -FilePath 'dism.exe' -ArgumentList $dismArgs
+                $dismExit = $dismRes.ExitCode
+                $dismSummary = ($dismRes.Lines | Select-Object -Last 3) -join ' | '
+            } else {
+                & dism.exe @dismArgs
+                $dismExit = $LASTEXITCODE
+            }
             $sw.Stop()
             $sec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
-            if ($dismRes.ExitCode -eq 0) {
+            if ($dismExit -eq 0) {
                 Write-FckLog -Level 'APPLY' -Message "DISM /StartComponentCleanup succeeded (exit=0, ${sec}s)" -LogFile $Context.LogFile -Silent:$Context.Silent
                 $applied++
             } else {
-                $summary = ($dismRes.Lines | Select-Object -Last 3) -join ' | '
-                $errors += "DISM /StartComponentCleanup failed (exit=$($dismRes.ExitCode), ${sec}s): $summary"
+                $errors += "DISM /StartComponentCleanup failed (exit=$dismExit, ${sec}s): $dismSummary"
             }
         }
     }

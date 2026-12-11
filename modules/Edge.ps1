@@ -146,12 +146,14 @@ function Invoke-Edge {
             foreach ($r in (Get-EdgeRoots)) {
                 foreach ($s in @(Get-ChildItem -LiteralPath $r -Filter 'setup.exe' -Recurse -ErrorAction SilentlyContinue)) {
                     $lvlArg = if ($r -like "$env:LOCALAPPDATA*") { '--user-level' } else { '--system-level' }
-                    try { Start-Process -FilePath $s.FullName -ArgumentList "--uninstall --msedge $lvlArg --verbose-logging --force-uninstall" -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue } catch {}
+                    $ur = Invoke-ProcessWithTimeout -FilePath $s.FullName -ArgumentList "--uninstall --msedge $lvlArg --verbose-logging --force-uninstall" -TimeoutSeconds 60
+                    if ($ur.TimedOut) { Write-FckLog -Level 'WARN' -Message "Edge setup.exe timed out (60s) and was killed: $($s.FullName)" -LogFile $Context.LogFile -Silent:$Context.Silent }
                 }
             }
             if ($cfg.removeWebView2) {
                 foreach ($s in @(Get-ChildItem -LiteralPath $script:EdgeWebViewDir -Filter 'setup.exe' -Recurse -ErrorAction SilentlyContinue)) {
-                    try { Start-Process -FilePath $s.FullName -ArgumentList '--uninstall --msedgewebview --system-level --verbose-logging --force-uninstall' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue } catch {}
+                    $ur = Invoke-ProcessWithTimeout -FilePath $s.FullName -ArgumentList '--uninstall --msedgewebview --system-level --verbose-logging --force-uninstall' -TimeoutSeconds 60
+                    if ($ur.TimedOut) { Write-FckLog -Level 'WARN' -Message "WebView2 setup.exe timed out (60s) and was killed" -LogFile $Context.LogFile -Silent:$Context.Silent }
                 }
                 if (-not (Remove-DirectoryForce -Path $script:EdgeWebViewDir)) { $errors += "Could not fully delete $script:EdgeWebViewDir (locked by running process)" }
             }
@@ -258,8 +260,113 @@ function Unlock-EdgeForUpdate {
     }
 }
 
-function Undo-Edge {
+function Install-WebView2Only {
     param([Parameter(Mandatory)]$Context, [switch]$DryRun)
+    Write-FckLog -Level 'INFO' -Message '=== Installing WebView2 Runtime ONLY (Edge stays purged & locked) ===' -LogFile $Context.LogFile -Silent:$Context.Silent
+    if ($DryRun) {
+        Write-FckLog -Level 'DRYRUN' -Message 'Temporarily unlock updater/WebView2 -> install Microsoft.EdgeWebView2Runtime -> re-purge & re-lock Edge/EdgeUpdate' -LogFile $Context.LogFile -Silent:$Context.Silent
+        return (New-FckActionResult -Module 'Edge' -Applied 1)
+    }
+    $Context.Profile.modules.edge.removeWebView2 = $false
+    Write-Utf8NoBom -Path $Context.ProfilePath -Content ($Context.Profile | ConvertTo-Json -Depth 8)
+
+    $fwDisabled = $false
+    try {
+        # 1. Lift ALL updater/WebView2 blockers temporarily (ACLs, IFEO, CdpNames, Policies, Services, Firewall)
+        foreach ($d in @($script:EdgeWebViewDir, $script:EdgeCoreDir, $script:EdgeUpdateDir)) {
+            if (Test-FolderAclLocked -Path $d) { Set-FolderAclLock -Path $d -Unlock -LogFile $Context.LogFile -Silent:$Context.Silent }
+        }
+        foreach ($exe in $script:EdgeIfeoExes) {
+            Remove-RegistryValueSafe -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe" -Name 'Debugger' | Out-Null
+        }
+        foreach ($root in @('HKLM:\SOFTWARE\Policies\Microsoft', 'HKLM:\SOFTWARE\Microsoft', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft')) {
+            foreach ($n in @("Install$script:Wv2Guid", "Update$script:Wv2Guid", 'InstallDefault', 'UpdateDefault', 'DoNotUpdateToEdgeWithChromium', 'AutoUpdateCheckPeriodMinutes')) {
+                Remove-RegistryValueSafe -Path "$root\EdgeUpdate" -Name $n | Out-Null
+            }
+            Remove-Item -LiteralPath "$root\EdgeUpdateDev\CdpNames" -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($svc in $script:EdgeServices) {
+            Set-ServiceStartModeSafe -Name $svc -StartType 'Manual' | Out-Null
+        }
+        $fwRule = Get-NetFirewallRule -DisplayName 'FCKWIN_Block_MicrosoftEdgeUpdate.exe' -ErrorAction SilentlyContinue
+        if ($fwRule -and [string]$fwRule.Enabled -eq 'True') {
+            Disable-NetFirewallRule -DisplayName 'FCKWIN_Block_MicrosoftEdgeUpdate.exe' -ErrorAction SilentlyContinue | Out-Null
+            $fwDisabled = $true
+        }
+
+        # 2. Install Standalone WebView2 via winget (with direct official Microsoft fallback + timeout)
+        $installed = $false
+        if (Get-Command 'winget.exe' -ErrorAction SilentlyContinue) {
+            Write-FckLog -Level 'APPLY' -Message 'Installing Microsoft.EdgeWebView2Runtime via winget...' -LogFile $Context.LogFile -Silent:$Context.Silent
+            $wArgs = @('install', '--id', 'Microsoft.EdgeWebView2Runtime', '--exact', '--force', '--accept-package-agreements', '--accept-source-agreements')
+            $wExit = 0
+            if ($Context.Silent) {
+                $wExit = (Invoke-NativeSafe -FilePath 'winget.exe' -ArgumentList $wArgs).ExitCode
+            } else {
+                & winget.exe @wArgs
+                $wExit = $LASTEXITCODE
+            }
+            if ((Test-Path -LiteralPath (Join-Path $script:EdgeWebViewDir 'Application')) -and (Get-ActiveWebView2Version)) { $installed = $true }
+            else { Write-FckLog -Level 'WARN' -Message "winget finished (exit=$wExit) without verified WebView2; trying direct Microsoft installer..." -LogFile $Context.LogFile -Silent:$Context.Silent }
+        }
+        if (-not $installed) {
+            $tmpExe = Join-Path $env:TEMP 'FCKWIN_WebView2Setup.exe'
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $tmpExe -TimeoutSec 60 -UseBasicParsing -ErrorAction Stop
+                $ir = Invoke-ProcessWithTimeout -FilePath $tmpExe -ArgumentList '/silent /install' -TimeoutSeconds 120
+                if ($ir.TimedOut) { Write-FckLog -Level 'WARN' -Message 'Direct WebView2 installer timed out (120s).' -LogFile $Context.LogFile -Silent:$Context.Silent }
+                $installed = (Test-Path -LiteralPath (Join-Path $script:EdgeWebViewDir 'Application')) -and [bool](Get-ActiveWebView2Version)
+            } catch {
+                Write-FckLog -Level 'ERROR' -Message "Direct WebView2 download/install failed: $($_.Exception.Message)" -LogFile $Context.LogFile -Silent:$Context.Silent
+            } finally {
+                Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue
+            }
+        }
+        if ($installed) {
+            Write-FckLog -Level 'APPLY' -Message "WebView2 Runtime verified installed (v$(Get-ActiveWebView2Version))! Re-locking Edge & EdgeUpdate now..." -LogFile $Context.LogFile -Silent:$Context.Silent
+        } else {
+            Write-FckLog -Level 'ERROR' -Message 'WebView2 Runtime could not be verified in EdgeWebView\Application + Clients registry.' -LogFile $Context.LogFile -Silent:$Context.Silent
+        }
+    } finally {
+        # 3. Always re-arm Edge + EdgeUpdate purge & locks (keeping WebView2 intact)
+        if ($fwDisabled) {
+            Enable-NetFirewallRule -DisplayName 'FCKWIN_Block_MicrosoftEdgeUpdate.exe' -ErrorAction SilentlyContinue | Out-Null
+        }
+        Invoke-Edge -Context $Context | Out-Null
+        if (Get-Command 'Sync-WatchdogProfile' -ErrorAction SilentlyContinue) { Sync-WatchdogProfile -Context $Context }
+    }
+    return (New-FckActionResult -Module 'Edge' -Applied 1)
+}
+
+function Remove-WebView2Only {
+    param([Parameter(Mandatory)]$Context, [switch]$DryRun)
+    Write-FckLog -Level 'INFO' -Message '=== Removing WebView2 Runtime & Locking EdgeWebView/EdgeCore ===' -LogFile $Context.LogFile -Silent:$Context.Silent
+    $Context.Profile.modules.edge.removeWebView2 = $true
+    if (-not $DryRun) {
+        Write-Utf8NoBom -Path $Context.ProfilePath -Content ($Context.Profile | ConvertTo-Json -Depth 8)
+    }
+    $res = Invoke-Edge -Context $Context -DryRun:$DryRun
+    if (-not $DryRun -and (Get-Command 'Sync-WatchdogProfile' -ErrorAction SilentlyContinue)) {
+        Sync-WatchdogProfile -Context $Context
+    }
+    return $res
+}
+
+function Undo-Edge {
+    param([Parameter(Mandatory)]$Context, [switch]$DryRun, [switch]$Reinstall)
     Unlock-EdgeForUpdate -Context $Context -DryRun:$DryRun
+    if (-not $DryRun -and -not (Test-Path -LiteralPath (Join-Path $script:EdgeDir 'Application\msedge.exe'))) {
+        $doReinstall = [bool]$Reinstall
+        if (-not $doReinstall -and -not $Context.Silent) {
+            $ans = (Read-Host 'Reinstall Microsoft Edge browser now via winget? [y/N]').Trim()
+            if ($ans -ieq 'y') { $doReinstall = $true }
+        }
+        if ($doReinstall -and (Get-Command 'winget.exe' -ErrorAction SilentlyContinue)) {
+            Write-FckLog -Level 'UNDO' -Message 'Reinstalling Microsoft.Edge via winget...' -LogFile $Context.LogFile -Silent:$Context.Silent
+            $wArgs = @('install', '--id', 'Microsoft.Edge', '--exact', '--accept-package-agreements', '--accept-source-agreements')
+            if ($Context.Silent) { Invoke-NativeSafe -FilePath 'winget.exe' -ArgumentList $wArgs | Out-Null } else { & winget.exe @wArgs }
+        }
+    }
     return (New-FckActionResult -Module 'Edge' -Applied 1)
 }
