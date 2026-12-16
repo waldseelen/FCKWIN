@@ -12,7 +12,8 @@ FCKWIN is a transparent Windows 10/11 debloat and privacy tool written in pure *
 ## Safety Model
 
 - **Audit by default.** With no operation, FCKWIN only reads. Audit and `-DryRun` write nothing: no registry, files, tasks or logs.
-- **One explicit change at a time.** `-Apply` and `-Undo` need exactly one `-Action` (or one `-Package`) and a typed confirmation.
+- **Explicit changes only.** `-Apply` and `-Undo` need one `-Action`, one `-Package` or one risk `-Profile`, and a typed confirmation.
+- **Batch by profile.** `-Apply|-Undo -Profile Minimal|Balanced|Advanced` (optionally narrowed by `-Module`) previews every item, then asks once for `Apply-<Profile>` or `Undo-<Profile>`. Each item is still its own transaction, and a failure does not stop the rest (exit `1` if any item failed or could not be checked). Skipped: items needing elevation in an unelevated prompt, conflicts, and, on Undo, items that local Group Policy may re-apply. Batch Undo touches only items with a backup.
 - **Transaction per value.** Before writing, the prior value (type and data, or "absent") is journaled under `HKCU|HKLM\Software\FCKWIN\JournalV1`. The new value is re-read and verified.
 - **Honest Undo.** Undo restores the journaled prior value only if the live value is still what FCKWIN wrote. Otherwise it refuses with `CONFLICT`.
 - **Crash recovery.** An interrupted Apply or Undo is detected (`INTERRUPTED`), and Undo reconciles it.
@@ -37,8 +38,14 @@ Modules with inventory only: `Appx` (per-package, current-user removal with **no
 fckwin.bat -Audit
 fckwin.bat -Audit -Module AI
 
-:: Discovery filters: Minimal = Low risk only, Balanced = no High risk
+:: Profiles: Minimal = Low risk only, Balanced = no High risk, Advanced = all
 fckwin.bat -Audit -Profile Minimal
+
+:: Preview, then apply / undo a whole profile with one confirmation
+fckwin.bat -Apply -Profile Balanced -DryRun
+fckwin.bat -Apply -Profile Balanced
+fckwin.bat -Undo  -Profile Balanced
+fckwin.bat -Apply -Profile Minimal -Module AI
 
 :: Preview, then apply / undo one action
 fckwin.bat -Apply -Action HideFileExt -DryRun
@@ -79,7 +86,7 @@ fckwin.bat -Menu
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Run.ps1
 ```
 
-The transaction tests run against an in-memory registry double, so the real registry is never touched. CLI tests use only invocations that fail before any write.
+The transaction tests run against an in-memory registry double, so the real registry is never touched. CLI tests use only dry runs and invocations that fail before any write.
 
 ## Not Verified
 

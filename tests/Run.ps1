@@ -72,6 +72,10 @@ $cases = @(
     @{ Args = @('-PauseWatchdog','-Module','Edge'); Code = 'INVALID_SELECTION' },
     @{ Args = @('-Apply','-Package','x','-Action','y'); Code = 'INVALID_PACKAGE_MODE' },
     @{ Args = @('-Apply','-Action','x','-Profile','Minimal'); Code = 'INVALID_PROFILE' },
+    @{ Args = @('-Apply','-Profile','Custom','-DryRun'); Code = 'INVALID_PROFILE' },
+    @{ Args = @('-Undo','-Profile','AuditOnly','-DryRun'); Code = 'SELECTION_REQUIRED' },
+    @{ Args = @('-Adopt','-Profile','Minimal','-DryRun'); Code = 'INVALID_PROFILE' },
+    @{ Args = @('-Apply','-Package','x','-Profile','Minimal','-DryRun'); Code = 'INVALID_PROFILE' },
     @{ Args = @('-Forget'); Code = 'SELECTION_REQUIRED' },
     @{ Args = @('-Forget','-Undo','-Action','x'); Code = 'INVALID_MODE' },
     @{ Args = @('-Guard','User','-Action','x'); Code = 'INVALID_SELECTION' },
@@ -90,4 +94,12 @@ $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\lib\Laun
 Assert-True ($LASTEXITCODE -eq 0 -and $out -match '=== AI ===') 'Launcher accepts AI under tr-TR culture'
 $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\lib\Launcher.ps1" '-AUDIT' '--module' 'Edge' 2>&1 | Out-String
 Assert-True ($LASTEXITCODE -eq 0 -and $out -match '=== Edge ===') 'Launcher options are case-insensitive under tr-TR'
+# Batch acceptance: every case carries -DryRun, so nothing is written and no prompt is shown.
+foreach ($c in @(@{ Verb = '-Apply'; Profile = 'minimal'; Token = 'Apply-Minimal' },
+    @{ Verb = '-Undo'; Profile = 'Advanced'; Token = 'Undo-Advanced' })) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\fckwin.ps1" $c.Verb -Profile $c.Profile -Module AI -DryRun 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0 -and $out -cmatch "$($c.Token) \| will change \d+" -and $out -cnotmatch "to confirm") "CLI batch preview $($c.Token)"
+}
+$out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\lib\Launcher.ps1" '-Apply' '--profile' 'Balanced' '-Module' 'AI' '-DryRun' 2>&1 | Out-String
+Assert-True ($LASTEXITCODE -eq 0 -and $out -cmatch 'Apply-Balanced \| will change') 'Launcher passes a batch preview'
 Write-Host "All tests passed ($($cases.Count) CLI cases)"

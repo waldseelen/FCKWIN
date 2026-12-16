@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\Plan.ps1"
 . "$PSScriptRoot\lib\WatchdogControl.ps1"
 . "$PSScriptRoot\lib\Guard.ps1"
+. "$PSScriptRoot\lib\Batch.ps1"
 
 function Confirm-FckChange($Expected) {
     if ((Read-Host "Type '$Expected' to confirm") -cne $Expected) { Stop-Fck CANCELLED 'No change requested.' }
@@ -106,9 +107,14 @@ function Start-Fck {
     if ($Package -and ($Action -or $Undo -or $Forget -or $Adopt -or $History -or $Audit -or ($Module -and $Module -ne 'Appx') -or
         !($Apply -or $DryRun))) { Stop-Fck INVALID_PACKAGE_MODE $Package }
     if ($Forget -and !$Action) { Stop-Fck SELECTION_REQUIRED 'Forget needs one Action.' }
-    if (($Apply -or $Undo) -and !$Action -and !$Package) { Stop-Fck SELECTION_REQUIRED 'Choose one Action or Package.' }
-    if ($Profile -ne 'AuditOnly' -and ($Apply -or $Undo -or $Forget -or $Adopt -or $Package -or $History)) {
-        Stop-Fck INVALID_PROFILE 'Profiles are discovery filters only.'
+    # Canonical spelling for the confirmation token, which is compared case-sensitively.
+    $batchProfile = 'Minimal','Balanced','Advanced' | Where-Object { [string]::Equals($_, $Profile, 'OrdinalIgnoreCase') }
+    $batch = ($Apply -or $Undo) -and !$Action -and !$Package -and $batchProfile
+    if (($Apply -or $Undo) -and !$Action -and !$Package -and !$batch -and $Profile -ne 'Custom') {
+        Stop-Fck SELECTION_REQUIRED 'Choose one Action, Package or Profile.'
+    }
+    if ($Profile -ne 'AuditOnly' -and !$batch -and ($Apply -or $Undo -or $Forget -or $Adopt -or $Package -or $History)) {
+        Stop-Fck INVALID_PROFILE 'Apply and Undo take Minimal, Balanced or Advanced alone; otherwise profiles only filter discovery.'
     }
     $write = ($Apply -or $Undo -or $Forget -or $Adopt -or $control) -and !$DryRun
     if ($write -and (Test-IsSystemAccount)) { Stop-Fck SYSTEM_BLOCKED 'Use an interactive account.' }
@@ -147,6 +153,10 @@ function Start-Fck {
         if (Test-IsSystemAccount) { Stop-Fck SYSTEM_BLOCKED $choice }
         Invoke-FckSelected $ctx $selected[0] ($command -eq 'Undo') $false
         return
+    }
+    if ($batch) {
+        $verb = if ($Undo) { 'Undo' } else { 'Apply' }
+        Invoke-FckBatch $items ([bool]$Undo) ([bool]$DryRun) "$verb-$batchProfile"; return
     }
     if ($Adopt) { Invoke-FckAdoptAll $items ([bool]$DryRun); return }
     if ($Apply -or $Undo -or $Forget) {

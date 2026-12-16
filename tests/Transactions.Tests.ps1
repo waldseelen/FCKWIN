@@ -170,4 +170,65 @@ Assert-Equal (Read-FckValue $tk).Data 'Enabled' 'Adopted task restores enabled'
 Assert-Equal (Invoke-FckTransaction $tk) 'Applied' 'Task apply'
 Assert-Code { Assert-FckValue ([pscustomobject]@{ Kind='Task'; Data='enabled' }) } 'UNSUPPORTED_VALUE' 'Task state is case-sensitive'; $n++
 
+# Batch: one confirmation, per-item transactions. Prompt, lock and elevation are stubbed.
+. (Join-Path (Split-Path $PSScriptRoot) 'lib\Batch.ps1')
+$script:Admin = $false; $script:Tokens = @(); $script:OnConfirm = $null; $script:Locks = 0; $script:Lines = @()
+function Test-IsAdmin { $script:Admin }
+function Confirm-FckChange($Expected) { $script:Tokens += $Expected; if ($script:OnConfirm) { & $script:OnConfirm } }
+function Assert-FckWatchdogIdle { }
+function Get-FckLockScope($Item) { 'User' }
+function Enter-FckLock($Scope) { $script:Locks++; $Scope }
+function Exit-FckLock($Lock) { $script:Locks-- }
+function Write-Host($Object) { $script:Lines += [string]$Object }
+function Write-Warning($Message) { $script:Lines += [string]$Message }
+function New-BatchItem($Id, [bool]$NeedsAdmin = $false, $Pinned = 'No') {
+    [pscustomobject]@{ Id=$Id; Path='HKCU:\Software\B'; Name=$Id; Target=[pscustomobject]@{Kind='DWord'; Data=1}
+        Risk='Low'; Impact='test'; Scope='Current user'; NeedsAdmin=$NeedsAdmin; Pinned=$Pinned }
+}
+function Get-BatchData($Id) { (Read-FckValue (New-BatchItem $Id)).Data }
+function Set-BatchData($Id, $Data) { $script:Store["HKCU:\Software\B|$Id"] = [pscustomobject]@{ Kind='DWord'; Data=$Data } }
+
+Reset
+$a = New-BatchItem 'a'; $b = New-BatchItem 'b'; $same = New-BatchItem 'same'; $adm = New-BatchItem 'adm' $true
+$clash = New-BatchItem 'clash'; $bad = New-BatchItem 'bad'
+Set-BatchData 'same' 1
+[void](Invoke-FckTransaction $clash); Set-BatchData 'clash' 7
+$jb = Get-FckJournalKey $bad
+$script:Store["$($jb.Path)|$($jb.Name)"] = [pscustomobject]@{ Kind='DWord'; Data=1 }
+$all = $a, $b, $same, $adm, $clash, $bad
+Assert-Equal ((@(Get-FckBatchPlan $all $false) | ForEach-Object State) -join ',') 'Change,Change,Unchanged,NeedsAdmin,Conflict,Error' 'Batch classification'
+$entries = $script:Store.Count
+Assert-Code { Invoke-FckBatch $all $false $true 'Apply-Minimal' } 'INCOMPLETE' 'Preview error is reported as failure'
+Assert-Equal $script:Store.Count $entries 'Batch preview writes nothing'
+Assert-Equal $script:Tokens.Count 0 'Batch preview never prompts'
+Assert-Equal ($script:Lines[-1]) 'Apply-Minimal | will change 2 | unchanged 1 | skipped: needs admin 1, pinned 0, conflict 1, error 1' 'Batch summary'; $n++
+
+Reset; $script:Lines = @()
+$script:FailOn = { param($it, $v) $it.Name -ceq 'a' -and !(Test-IsJournal $it) }
+Assert-Code { Invoke-FckBatch @($a, $b, $adm) $false $false 'Apply-Balanced' } 'INCOMPLETE' 'Batch exits non-zero on item failure'
+Assert-Equal ($script:Tokens -join ',') 'Apply-Balanced' 'One confirmation with the profile token'
+Assert-Equal (Get-BatchData 'b') 1 'Batch continues after a failed item'
+Assert-Equal (Get-BatchData 'adm') $null 'Elevation-only item skipped'
+Assert-Equal $script:Locks 0 'Every lock released'
+Assert-Equal ($script:Lines[-1]) 'Apply-Balanced finished | changed 1 | failed 1' 'Final summary'; $n++
+
+Reset; $script:Tokens = @()
+[void](Invoke-FckTransaction $a); Set-BatchData 'b' 1
+$pin = New-BatchItem 'pin' $false 'Yes'; [void](Invoke-FckTransaction $pin)
+Invoke-FckBatch @($a, $b, $pin) $true $false 'Undo-Minimal'
+Assert-Equal (Get-BatchData 'a') $null 'Batch undo restores journaled item'
+Assert-Equal (Get-BatchData 'b') 1 'Batch undo leaves an un-journaled item alone'
+Assert-Equal (Get-BatchData 'pin') 1 'Batch undo skips a pinned item'
+$script:Tokens = @()
+Invoke-FckBatch @($b) $true $false 'Undo-Minimal'
+Assert-Equal $script:Tokens.Count 0 'Nothing to do: no prompt'; $n++
+
+Reset
+$script:OnConfirm = { Set-BatchData 'a' 9 }
+Assert-Code { Invoke-FckBatch @($a, $b) $false $false 'Apply-Advanced' } 'INCOMPLETE' 'Change during the prompt fails that item'
+Assert-Equal (Get-BatchData 'a') 9 'Stale item not overwritten'
+Assert-Equal (Read-FckJournal $a) $null 'Stale item not journaled'
+Assert-Equal (Get-BatchData 'b') 1 'Other item applied'; $n++
+Remove-Item Function:\Write-Host, Function:\Write-Warning
+
 Write-Host "Transactions: $n groups passed"
