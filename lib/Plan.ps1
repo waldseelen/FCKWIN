@@ -81,6 +81,7 @@
         Stop-Fck INCOMPLETE_CATALOG (($descriptions.Keys | Where-Object { !$seen.ContainsKey($_) }) -join ', ')
     }
     Get-FckServiceActions $Context
+    Get-FckTemplateServiceActions $Context
     Get-FckTaskActions $Context
 }
 

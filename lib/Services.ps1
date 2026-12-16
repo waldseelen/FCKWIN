@@ -105,3 +105,33 @@ function Get-FckServiceActions($Context) {
         }
     }
 }
+
+# Per-user service templates (Type 96): Windows clones a <name>_<LUID> instance per sign-in from this key,
+# so the template Start value is the one durable switch. sc.exe refuses templates; write the DWord directly.
+$script:TemplateCatalog = @{
+    BcastDVRUserService = 'Low|Game DVR per-user capture service stops. Game Bar recording stops'
+    CDPUserSvc = 'Medium|Connected Devices per-user service stops. Phone Link, Nearby sharing and timeline sync stop'
+    MessagingService = 'Low|Text messaging sync service stops'
+    OneSyncSvc = 'High|Sync host stops. Mail, Calendar and People app sync stop'
+    PimIndexMaintenanceSvc = 'Medium|Contact data indexing stops. Contact search in Mail and People may degrade'
+    UnistoreSvc = 'High|User data storage service stops. Mail, Calendar and People apps may not load data'
+    UserDataSvc = 'High|User data access service stops. Mail, Calendar and People apps may not load data'
+}
+
+function Get-FckTemplateServiceActions($Context) {
+    $modules = @{}; foreach ($m in $ModuleRegistry) { $modules[$m.Key] = $m.Name }
+    foreach ($s in @($Context.ServicesTasks.userTemplateServices)) {
+        if (!$script:TemplateCatalog.ContainsKey($s.name)) { continue }
+        $item = [pscustomobject]@{
+            Id = 'usvc_' + $s.name; Module = $modules[$s.module]
+            Path = "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.name)"; Name = 'Start'
+            Target = [pscustomobject]@{ Kind='DWord'; Data=4 }
+            Default = [pscustomobject]@{ Kind='DWord'; Data=[int]$s.originalStart }
+            Impact = ''; Risk = ''; Scope = 'Machine/Admin'; Pinned = 'No'; NeedsAdmin = $true
+        }
+        if ((Read-FckValue $item).Kind -eq 'Absent') { continue }  # template not present on this build
+        $item.Risk, $item.Impact = $script:TemplateCatalog[$s.name] -split '\|', 2
+        $item.Impact += '. Takes effect at next sign-in'
+        $item
+    }
+}
