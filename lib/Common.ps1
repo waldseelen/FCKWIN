@@ -182,31 +182,6 @@ function Get-FckOsInfo {
     }
 }
 
-function Enter-FckMutex {
-    param([string]$Name = 'Global\FCKWIN_Engine_Lock')
-    $createdNew = $false
-    $mutex = New-Object System.Threading.Mutex($false, $Name, [ref]$createdNew)
-    $acquired = $false
-    try {
-        $acquired = $mutex.WaitOne(5000)
-    } catch [System.Threading.AbandonedMutexException] {
-        $acquired = $true
-    }
-    if (-not $acquired) {
-        $mutex.Dispose()
-        throw "Another FCKWIN instance is already running (mutex: $Name)."
-    }
-    return $mutex
-}
-
-function Exit-FckMutex {
-    param($Mutex)
-    if ($null -ne $Mutex) {
-        try { $Mutex.ReleaseMutex() } catch {}
-        try { $Mutex.Dispose() } catch {}
-    }
-}
-
 function Test-IsSystemAccount {
     return ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18')
 }
