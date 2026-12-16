@@ -1463,6 +1463,61 @@
       "value": 0,
       "originalValue": 1,
       "gpeditSync": false
+    },
+    {
+      "id": "edge_sidebar",
+      "module": "edge",
+      "scope": "Machine",
+      "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge",
+      "name": "HubsSidebarEnabled",
+      "type": "DWord",
+      "value": 0,
+      "originalValue": "<RemoveEntry>",
+      "gpeditSync": true
+    },
+    {
+      "id": "edge_personalization",
+      "module": "edge",
+      "scope": "Machine",
+      "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge",
+      "name": "PersonalizationReportingEnabled",
+      "type": "DWord",
+      "value": 0,
+      "originalValue": "<RemoveEntry>",
+      "gpeditSync": true
+    },
+    {
+      "id": "edge_shopping",
+      "module": "edge",
+      "scope": "Machine",
+      "path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge",
+      "name": "EdgeShoppingAssistantEnabled",
+      "type": "DWord",
+      "value": 0,
+      "originalValue": "<RemoveEntry>",
+      "gpeditSync": true
+    },
+    {
+      "id": "ads_spotlight_features_user",
+      "module": "adsAndUI",
+      "scope": "User",
+      "path": "HKCU:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+      "name": "DisableWindowsSpotlightFeatures",
+      "type": "DWord",
+      "value": 1,
+      "originalValue": "<RemoveEntry>",
+      "gpeditSync": true
+    },
+    {
+      "id": "ads_third_party_sugg_user",
+      "module": "adsAndUI",
+      "scope": "User",
+      "path": "HKCU:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+      "name": "DisableThirdPartySuggestions",
+      "type": "DWord",
+      "value": 1,
+      "originalValue": "<RemoveEntry>",
+      "gpeditSync": true
     }
   ]
 }

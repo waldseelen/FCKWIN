@@ -17,7 +17,7 @@ $regActions = @($actions | Where-Object { !$_.PSObject.Properties['Service'] -an
 $tmplActions = @($actions | Where-Object { $_.Id -clike 'usvc_*' })
 $taskActions = @($actions | Where-Object { $_.PSObject.Properties['TaskPath'] })
 $svcActions = @($actions | Where-Object { $_.PSObject.Properties['Service'] })
-Assert-True ($regActions.Count -eq 34) "Catalog has 34 registry actions (got $($regActions.Count))"
+Assert-True ($regActions.Count -eq 64) "Catalog has 64 registry actions (got $($regActions.Count))"
 Assert-True ($svcActions.Count -gt 0 -and @($svcActions | Where-Object { $_.Service -eq 'Netlogon' -and $_.Risk -eq 'High' }).Count -le 1) "Service actions present ($($svcActions.Count))"
 Assert-True (@($svcActions | Where-Object { (Read-FckValue $_).Kind -ne 'Service' }).Count -eq 0) 'Live service reads map to Service values'
 Assert-True ((ConvertTo-FckStartMode 2 1) -eq 'AutomaticDelayed' -and (ConvertTo-FckStartMode 2 0) -eq 'Automatic' -and (ConvertTo-FckStartMode 4 $null) -eq 'Disabled') 'Start mode mapping'
