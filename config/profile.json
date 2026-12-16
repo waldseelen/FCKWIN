@@ -6,49 +6,49 @@
                },
     "modules":  {
                     "edge":  {
-                                 "enabled":  true,
+                                 "enabled":  false,
                                  "removeWebView2":  false,
-                                 "folderLock":  true,
-                                 "openWebSearchRedirect":  true,
-                                 "patchRegionPolicyJson":  true
+                                 "folderLock":  false,
+                                 "openWebSearchRedirect":  false,
+                                 "patchRegionPolicyJson":  false
                              },
                     "ai":  {
-                               "enabled":  true,
-                               "disableRecallFeature":  true,
+                               "enabled":  false,
+                               "disableRecallFeature":  false,
                                "disablePaintNotepadAI":  true,
-                               "disableGamingCopilot":  true
+                               "disableGamingCopilot":  false
                            },
                     "oneDrive":  {
-                                     "enabled":  true,
-                                     "localizeShellFolders":  true
+                                     "enabled":  false,
+                                     "localizeShellFolders":  false
                                  },
                     "appx":  {
-                                 "enabled":  true,
-                                 "disableStoreAutoDownload":  true,
+                                 "enabled":  false,
+                                 "disableStoreAutoDownload":  false,
                                  "categories":  {
-                                                    "xbox":  true,
-                                                    "office":  true,
-                                                    "ai":  true,
-                                                    "widgets":  true,
-                                                    "comms":  true,
-                                                    "mediaBloat":  true,
-                                                    "bingConsumer":  true,
-                                                    "oemPromos":  true
+                                                    "xbox":  false,
+                                                    "office":  false,
+                                                    "ai":  false,
+                                                    "widgets":  false,
+                                                    "comms":  false,
+                                                    "mediaBloat":  false,
+                                                    "bingConsumer":  false,
+                                                    "oemPromos":  false
                                                 }
                              },
                     "adsAndUI":  {
-                                     "enabled":  true,
-                                     "applyToDefaultUser":  true
+                                     "enabled":  false,
+                                     "applyToDefaultUser":  false
                                  },
                     "telemetry":  {
-                                      "enabled":  true,
+                                      "enabled":  false,
                                       "disableOfficeTelemetry":  true,
-                                      "disableDefenderCloudTelemetry":  true,
+                                      "disableDefenderCloudTelemetry":  false,
                                       "hostsBlocking":  false,
                                       "aggressiveServices":  false
                                   },
                     "windowsUpdate":  {
-                                          "enabled":  true,
+                                          "enabled":  false,
                                           "pinFeatureRelease":  true,
                                           "deferFeatureDays":  365,
                                           "disableOtherMsProducts":  true,
@@ -56,12 +56,12 @@
                                           "noAutoReboot":  true
                                       },
                     "watchdog":  {
-                                     "enabled":  true,
+                                     "enabled":  false,
                                      "dailyTime":  "03:00",
                                      "onWindowsUpdateEvent":  true
                                  },
                     "shellUX":  {
-                                    "enabled":  true,
+                                    "enabled":  false,
                                     "classicContextMenu":  true,
                                     "taskbarEndTask":  true,
                                     "explorerPowerDefaults":  true,
@@ -73,8 +73,8 @@
                                     "powerUserPolish":  true
                                 },
                     "thirdPartyPrivacy":  {
-                                              "enabled":  true,
-                                              "preventAutoBitLocker":  true,
+                                              "enabled":  false,
+                                              "preventAutoBitLocker":  false,
                                               "extraWindowsPrivacy":  true,
                                               "browserPolicies":  true,
                                               "nvidiaTelemetry":  true,
@@ -82,19 +82,19 @@
                                               "adobeTelemetry":  true
                                           },
                     "performance":  {
-                                        "enabled":  true,
+                                        "enabled":  false,
                                         "disableFastStartup":  true,
                                         "disableHibernation":  false,
                                         "ultimatePerformancePlan":  false,
                                         "gameModeAndHags":  true,
                                         "mmcssAndForegroundCpu":  true,
-                                        "ntfsWriteReduction":  true,
+                                        "ntfsWriteReduction":  false,
                                         "networkLatencyHygiene":  true
                                     },
                     "maintenance":  {
-                                        "enabled":  true,
-                                        "cleanTempAndCrashDumps":  true,
-                                        "dismComponentCleanup":  true,
+                                        "enabled":  false,
+                                        "cleanTempAndCrashDumps":  false,
+                                        "dismComponentCleanup":  false,
                                         "resetWindowsUpdateCache":  false
                                     }
                 }

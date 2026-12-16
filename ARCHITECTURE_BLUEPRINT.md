@@ -1,5 +1,9 @@
 # FCKWIN — Architecture Blueprint
 
+> [!WARNING]
+> **Legacy v1 design reference.** This document describes the v1 engine (bulk Apply/Undo, SYSTEM Watchdog, ACL locks, `--now`, `--unlock-edge`, `--install-watchdog`) that the current entry point no longer runs. For current behavior, CLI and safety model, see [`README.md`](README.md). Do not treat claims here as "safe" or "reversible" without code and test evidence.
+
+
 > **Mission:** A portable, 100% transparent, idempotent, reversible, self-healing Windows 10/11 (24H2–26H2) anti-bloat and anti-telemetry engine built on **Windows PowerShell 5.1 + Declarative JSON + `SYSTEM` Watchdog**, with zero compiled binaries and zero external runtime dependencies.
 
 ---

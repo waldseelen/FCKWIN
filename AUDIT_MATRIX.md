@@ -1,5 +1,9 @@
 # FCKWIN — Technical Audit Matrix (22-Repo Synthesis)
 
+> [!WARNING]
+> **Legacy v1 design reference.** This document describes the v1 engine (bulk Apply/Undo, SYSTEM Watchdog, ACL locks, `--now`, `--unlock-edge`, `--install-watchdog`) that the current entry point no longer runs. For current behavior, CLI and safety model, see [`README.md`](README.md). Do not treat claims here as "safe" or "reversible" without code and test evidence.
+
+
 > **Scope:** Cross-repository synthesis of 22 open-source Windows debloat, privacy, and anti-Microsoft repositories audited across 3 tiers (`tier1-small`, `tier2-medium`, `tier3-large`) for Windows 10/11 (24H2–26H2).
 > **Selection Criteria:** Persistence against Cumulative Updates, idempotency, reversibility (`-Undo`), zero external binaries, and zero breakage of Microsoft Store, Windows Update, or kernel Anti-Cheat (Vanguard, EAC, BattlEye).
 

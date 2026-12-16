@@ -2,87 +2,91 @@
 
 **I bought the hardware. I paid for the license. Stop installing TikTok, Copilot, and Microsoft Edge on my computer while I sleep.**
 
-FCKWIN is a transparent, modular, idempotent, **self-healing** Windows 10/11 (24H2–26H2) debloat and anti-Microsoft engine written in pure **Windows PowerShell 5.1 + declarative JSON**. No compiled mystery `.exe` files, no `irm | iex` blind faith, and no crying when Patch Tuesday quietly reinstalls everything you deleted last month.
+FCKWIN is a transparent Windows 10/11 debloat and privacy tool written in pure **Windows PowerShell 5.1 + declarative JSON**. No compiled `.exe`, no `irm | iex`.
+
+> [!WARNING]
+> **Engine v2 (transactional) is in progress.** The entry point now exposes only changes it can back up, verify and undo. The legacy v1 engine (12 modules with bulk Apply, a SYSTEM Watchdog, ACL locks and package removal) is no longer reachable from `fckwin.bat` / `fckwin.ps1`. Its module code remains in `modules/` and is used only to build the v2 catalog and inventory. Changes made earlier by v1 have no v2 backup and cannot be undone by v2.
 
 ---
 
-## Why This Exists (The Short Rant)
+## Safety Model
 
-You run a debloater. You feel peace. Then Microsoft drops a Cumulative Update at 3:14 AM and suddenly:
-- **Microsoft Edge** has risen from the grave like an uninvited Victorian ghost.
-- **OneDrive** has kidnapped your `Desktop` and `Documents` folders again.
-- **Copilot / Recall / Click to Do** are back in your taskbar, Settings, Notepad, and Paint.
-- **SCOOBE** greets you with a full-screen *"Let's finish setting up your PC (please link your soul to Microsoft 365)"*.
+- **Audit by default.** With no operation, FCKWIN only reads. Audit and `-DryRun` write nothing: no registry, files, tasks or logs.
+- **One explicit change at a time.** `-Apply` and `-Undo` need exactly one `-Action` (or one `-Package`) and a typed confirmation.
+- **Transaction per value.** Before writing, the prior value (type and data, or "absent") is journaled under `HKCU|HKLM\Software\FCKWIN\JournalV1`. The new value is re-read and verified.
+- **Honest Undo.** Undo restores the journaled prior value only if the live value is still what FCKWIN wrote. Otherwise it refuses with `CONFLICT`.
+- **Crash recovery.** An interrupted Apply or Undo is detected (`INTERRUPTED`), and Undo reconciles it.
+- **Escape hatch.** `-Forget` discards a stuck or corrupt backup without touching the live value. Undo is then no longer possible for that item.
+- **Watchdog v2 (opt-in).** `-InstallGuard` copies FCKWIN to `C:\Program Files\FCKWIN` (admin-only ACL, verified) and registers two tasks. `\FCKWIN\GuardMachine` runs as SYSTEM for HKLM values at logon, daily at 03:30 and after Windows Update event 19. `\FCKWIN\GuardUser` runs as the signed-in user for HKCU values at logon. They reassert only values you applied or adopted, taking targets from the code catalog, never from the journal. Undo or Forget stops guarding a value. A deliberate manual change to a guarded value will be reverted, so Undo it first. Logs: `C:\Program Files\FCKWIN\logs` and `%LOCALAPPDATA%\FCKWIN`.
+- **Adopt.** `-Adopt` starts guarding values that are already at target, for example values set by v1, without changing them. Their prior value is unknown, so Undo removes the value and Windows uses its default.
+- **Local Group Policy caveat.** Policy values also stored in `C:\Windows\System32\GroupPolicy\*\Registry.pol`, as v1 did, may be rewritten by Windows on policy refresh, so an Undo of such a value may not last until the `Registry.pol` entry is removed. Audit marks these values, and Undo warns before it proceeds. `HKCU\Software\Policies` values need an elevated prompt, and the user guard only logs their drift.
+- **Legacy Watchdog guard.** If the v1 task `\FCKWIN\SelfHeal` is enabled, running, or cannot be inspected (standard user), changes are refused. `-PauseWatchdog` and `-RemoveWatchdog` manage it.
+- **Excluded by design.** Defender, BitLocker, EdgeUpdate, security and update services, scheduled tasks (not yet migrated), ACLs, file moves (OneDrive), browser removal and bulk cleanup are not offered.
+- **Blocked hosts.** Writes are refused under SYSTEM. A 32-bit PowerShell on 64-bit Windows sees a redirected registry, so every operation is refused there, Audit included.
 
-Other tools run once and wish you good luck. **FCKWIN deploys a `SYSTEM` Watchdog** that wakes up every night at `03:00` and right after every `WindowsUpdateClient` event (`Event ID 19 / 20`) to quietly check if Microsoft touched anything—and if it did, puts it back in the ground.
+## Catalog
 
----
+The catalog holds 34 whitelisted `DWORD` registry actions and up to 58 service start-type actions (`svc_<name>`). Only services from `config/services-tasks.json` that are listed in `lib/Services.ps1` and installed on this machine are offered. A service value is its start mode, including delayed auto-start, so Undo restores `AutomaticDelayed` exactly. Writes go through the Service Control Manager (`sc.exe config`). Adopting a service records the Windows default from the config as its prior value, so Undo re-enables it (for example `fckwin.bat -Undo -Action svc_Spooler` restores printing). Each action shows its impact, scope (`Current user` or `Machine/Admin`), risk, current value, and backup status. Profile flags in `config/profile.json` do not change the catalog.
 
-## What It Protects (Zero-Breakage Guardrails)
+Modules with inventory only: `Appx` (per-package, current-user removal with **no Undo**), `OneDrive` (shell folder paths, no migration), `Edge` (presence and WebView2 version), `Maintenance` (temp size estimate), and `Watchdog` (task state).
 
-Being angry at Microsoft is fun; bricking your own PC is not. FCKWIN enforces hard boundaries:
-- **Kernel Anti-Cheat Safe:** Riot Vanguard, Easy Anti-Cheat (EAC), and BattlEye stay 100% happy. Never touches CFG, `VulnerableDriverBlocklistEnable`, TPM/Secure Boot/HVCI, or anti-cheat services.
-- **Microsoft Store Works:** Store stays functional for manual installs; only background auto-downloads/promos are blocked (`AutoDownload = 2`).
-- **WebView2 Preserved by Default:** PowerToys, installers, and modern apps keep working. Only the Edge browser is evicted (toggleable in `config/profile.json`).
-- **Windows Update Doesn't Implode:** Security/quality updates stay alive, Feature Updates are pinned/deferred 365 days, drivers/Other MS Products/auto-reboots are disabled, and `--unlock-edge` is one command away if a major Feature Update ever stalls (`0x800F0922`).
-
----
-
-## 12 Modular Weapons (`modules/`)
-
-Every module is toggleable in [`config/profile.json`](config/profile.json), implements `Test` / `Invoke` / `Undo`, and is capped under 400 lines so you can audit every single line yourself:
-
-1. **`Edge`** — WebView2-safe Win32 + AppX uninstall (`EndOfLife` keys cleaned), 24H2 `IntegratedServicesRegionPolicySet.json` patch, `EdgeUpdate` policies + non-domain `CdpNames` bypass, fixed `Microsoft\Edge` ACL folder lock, `OpenWebSearch` `microsoft-edge:` redirector, and `--unlock-edge` escape hatch.
-2. **`AI`** — Kills Copilot, Recall (optional feature + tasks), Click to Do, Paint/Notepad AI, Gaming Copilot WinRT, Ask Copilot shell extension, and sets `WSAIFabricSvc` to `Manual` (no sketchy forged `.cab` hacks).
-3. **`OneDrive`** — Kills & uninstalls OneDrive, safely moves local files back to `%USERPROFILE%\{Desktop,Documents,Pictures}` (skipping cloud-only stubs), cleans Explorer CLSIDs, and locks `DisableFileSync`.
-4. **`Appx`** — Deprovision-first removal across 8 categories (`xbox`, `office`, `ai`, `widgets`, `comms`, `mediaBloat`, `bingConsumer`, `oemPromos`) with a hard `protected` allowlist for Store, Terminal, Codecs, Calculator, and Defender UI.
-   > **Xbox Game Pass / Store Game Sign-In Notice:** `appx.categories.xbox` is `true` by default (which removes Xbox apps and disables `XblAuthManager`, `XblGameSave`, `XboxNetApiSvc`, and `XboxGipSvc`). If you use Xbox Game Pass or Microsoft Store games requiring Xbox sign-in, set `"xbox": false` in [`config/profile.json`](config/profile.json) before running `--apply`.
-5. **`AdsAndUI`** — Zeroes `ContentDeliveryManager`, SCOOBE, Spotlight, Start Bing search, and sync/backup toast nags—including `C:\Users\Default\NTUSER.DAT` for future user profiles.
-6. **`Telemetry`** — Disables `DiagTrack`, `dmwappushservice`, `WerSvc`, telemetry/CEIP scheduled tasks, Office 15/16 telemetry, Defender Cloud/Sample/1DS telemetry (keeping Real-Time Protection ON), plus optional opt-in `hosts` blocking (`false` by default).
-7. **`WindowsUpdate`** — Pins current `DisplayVersion`, defers Feature Updates 365 days, `AUOptions = 2`, disables auto-reboot, WU driver updates, P2P Delivery Optimization (`DODownloadMode = 0`), and Other MS Products.
-8. **`Watchdog`** — Copies runtime to ACL-locked `C:\ProgramData\FCKWIN` and registers `\FCKWIN\SelfHeal` as `SYSTEM` (Daily `03:00` + `WindowsUpdateClient` Event ID `19/20`, with `HKU\S-1-5-21-*` user hive mirroring).
-9. **`ShellUX`** — Classic Win10 right-click menu, Taskbar `End Task`, show file extensions/hidden files, hide Explorer Home & Gallery, hide Settings Home upsell page, disable FolderType auto-discovery, disable Sticky Keys & mouse acceleration, `LongPathsEnabled`.
-10. **`ThirdPartyPrivacy`** — Prevents Win11 24H2 automatic BitLocker device encryption (`PreventDeviceEncryption = 1`), disables Clipboard Cloud Sync (keeps local `Win+V`), and applies telemetry/AI policies for Chrome, Firefox, Brave, NVIDIA (without breaking NVIDIA App), VS Code, Visual Studio, `.NET/Next/Nuxt/Astro` CLIs, and Adobe.
-11. **`Performance`** — Disables Fast Startup, enables Game Mode + HAGS, tunes MMCSS (`SystemResponsiveness = 10`, Games priority), `Win32PrioritySeparation = 0x26`, NTFS `disablelastaccess` + `8dot3name`, and IPv4 preference (`0x20`) without breaking IPv6.
-12. **`Maintenance`** — On-demand `DISM /StartComponentCleanup /NoRestart`, `%TEMP%`/WER/Minidump cleanup, and optional WU download cache reset.
-
----
-
-## Usage (Windows 10/11 Admin)
-
-Double-click **`fckwin.bat`** for the interactive CLI menu (toggle modules `1–12`, Audit, DryRun, Apply, Undo, Unlock Edge, Watchdog), or run headless flags:
+## Usage
 
 ```bat
-:: Read-only audit (changes nothing, reports what Microsoft snuck back in)
-fckwin.bat --audit
+:: Audit everything, or one module (read-only)
+fckwin.bat -Audit
+fckwin.bat -Audit -Module AI
 
-:: Full simulation (shows every exact registry/service/task/ACL action)
-fckwin.bat --dryrun
+:: Discovery filters: Minimal = Low risk only, Balanced = no High risk
+fckwin.bat -Audit -Profile Minimal
 
-:: Backup baseline + enforce enabled modules
-fckwin.bat --apply
+:: Preview, then apply / undo one action
+fckwin.bat -Apply -Action HideFileExt -DryRun
+fckwin.bat -Apply -Action HideFileExt
+fckwin.bat -Undo  -Action HideFileExt
 
-:: Silent on-demand drift cleanup (same mode the Watchdog runs)
-fckwin.bat --now
+:: List actions that have a backup
+fckwin.bat -History
 
-:: Emergency Feature Update recovery (unlocks Edge ACLs & update blocks)
-fckwin.bat --unlock-edge
+:: Drop a stuck backup (keeps the current value)
+fckwin.bat -Forget -Action HideFileExt
 
-:: Revert everything (or a single module)
-fckwin.bat --undo
-fckwin.bat --undo --module Edge
+:: Remove one AppX package for the current user (no Undo)
+fckwin.bat -Apply -Package <PackageFullName> -DryRun
+
+:: Guard values that are already at target (preview first)
+fckwin.bat -Adopt -DryRun
+fckwin.bat -Adopt -Module AI
+
+:: Watchdog v2 (elevated)
+fckwin.bat -InstallGuard -DryRun
+fckwin.bat -InstallGuard
+fckwin.bat -RemoveGuard
+
+:: Legacy v1 Watchdog (elevated)
+fckwin.bat -PauseWatchdog
+fckwin.bat -RemoveWatchdog
+
+:: Interactive picker
+fckwin.bat -Menu
 ```
 
----
+`--name` is accepted as a synonym for `-Name`. Option names are case-insensitive. Machine-scope actions need an elevated prompt, and the launcher does not self-elevate. A standard user cannot read the legacy SYSTEM task. If that task exists, every Apply, Undo and Forget from an unelevated prompt is refused with `WATCHDOG_UNKNOWN`, including current-user actions. Run `-Audit` elevated once and pause the task. Exit codes: `0` success, `1` refused or failed (message `CODE - reason` on stderr), `2` invalid arguments.
 
-## Engineering Docs
+## Tests
 
-- [`AUDIT_MATRIX.md`](AUDIT_MATRIX.md) — 22-repository technical synthesis and technique selection.
-- [`CONFLICT_AND_RISK_REPORT.md`](CONFLICT_AND_RISK_REPORT.md) — Hard blacklist and Anti-Cheat / Store / WU safety boundaries.
-- [`ARCHITECTURE_BLUEPRINT.md`](ARCHITECTURE_BLUEPRINT.md) — Execution pipeline, module contracts, and JSON schemas.
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Run.ps1
+```
 
----
+The transaction tests run against an in-memory registry double, so the real registry is never touched. CLI tests use only invocations that fail before any write.
 
-## Disclaimer
+## Not Verified
 
-This tool modifies Windows Registry, Group Policy (`Registry.pol`), AppX packages, services, scheduled tasks, and NTFS ACLs. Always run `--audit` and `--dryrun` first, keep the auto-generated `backups/` folder, and test before deploying anywhere you care about.
+Real Apply and Undo have not been run on an isolated VM. Windows 10, Windows 11 24H2 and 26H2, Home and Enterprise editions, domain or MDM-managed machines, and multi-user systems are untested.
+
+## Engineering Docs (legacy v1 design)
+
+- [`AUDIT_MATRIX.md`](AUDIT_MATRIX.md)
+- [`CONFLICT_AND_RISK_REPORT.md`](CONFLICT_AND_RISK_REPORT.md)
+- [`ARCHITECTURE_BLUEPRINT.md`](ARCHITECTURE_BLUEPRINT.md)

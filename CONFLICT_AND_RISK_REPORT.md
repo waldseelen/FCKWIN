@@ -1,5 +1,9 @@
 # FCKWIN — Conflict & Risk Report (Windows 11 24H2–26H2)
 
+> [!WARNING]
+> **Legacy v1 design reference.** This document describes the v1 engine (bulk Apply/Undo, SYSTEM Watchdog, ACL locks, `--now`, `--unlock-edge`, `--install-watchdog`) that the current entry point no longer runs. For current behavior, CLI and safety model, see [`README.md`](README.md). Do not treat claims here as "safe" or "reversible" without code and test evidence.
+
+
 > **Purpose:** Hard engineering guardrails derived from live-code audits of 22 reference repositories (including ReviOS `revert.yml`, AtlasOS `Invoke-ServicesPhase.ps1`, AveYo `Edge_Removal.bat`, RemoveWindowsAI, and Privacy.sexy-Revamped). Any tweak listed in the **Hard Blacklist** is strictly forbidden in FCKWIN.
 
 ---
