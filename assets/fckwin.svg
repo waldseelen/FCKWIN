@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FCKWIN icon">
+  <!-- App tile background -->
+  <rect x="0" y="0" width="512" height="512" rx="104" fill="#0d0d0f"/>
+
+  <!-- Armored guard shield backing (cleaved and sheared along the diagonal) -->
+  <polygon points="68,76 88,56 388,56 112,332 68,288" fill="#1b1b21"/>
+  <polygon points="444,112 444,304 294,454 234,454 168,388" fill="#1b1b21"/>
+
+  <!-- Abstract four-pane window cleaved into upper-left and lower-right halves -->
+  <!-- Upper-left half (shifted -8,-8) -->
+  <g fill="#f4f4f6">
+    <!-- Top-left pane -->
+    <polygon points="92,92 104,80 232,80 232,212 224,220 92,220"/>
+    <!-- Top-right pane (upper shard) -->
+    <polygon points="264,80 364,80 264,180"/>
+    <!-- Bottom-left pane (upper shard) -->
+    <polygon points="92,252 192,252 129,315 92,278"/>
+  </g>
+
+  <!-- Lower-right half (shifted +8,+8) -->
+  <g fill="#f4f4f6">
+    <!-- Top-right pane (lower shard) -->
+    <polygon points="420,136 420,236 320,236"/>
+    <!-- Bottom-left pane (lower shard) -->
+    <polygon points="248,308 248,430 244,430 185,371"/>
+    <!-- Bottom-right pane -->
+    <polygon points="288,268 420,268 420,294 284,430 280,430 280,276"/>
+  </g>
+
+  <!-- Aggressive signal-red diagonal slash blade -->
+  <polygon points="458,42 424,108 132,400 54,446 88,380 380,88" fill="#ff2d2d"/>
+</svg>

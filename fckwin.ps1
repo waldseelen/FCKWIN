@@ -129,6 +129,10 @@ function Start-Fck {
     }
     $ctx = New-FckContext
     if ($Guard) { Invoke-FckGuard $ctx $Guard; return }
+    $banner = Join-Path $PSScriptRoot 'assets\fckwin-ascii.txt'
+    if (($Menu -or $Audit -or !$modes.Count) -and (Test-Path -LiteralPath $banner)) {
+        Write-Host (Get-Content -LiteralPath $banner -Raw) -ForegroundColor Red
+    }
     if ($Package) {
         if (!$write) { Invoke-FckPackage $ctx $Package; return }
         Assert-FckWatchdogIdle
