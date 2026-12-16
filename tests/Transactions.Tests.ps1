@@ -201,7 +201,7 @@ $entries = $script:Store.Count
 Assert-Code { Invoke-FckBatch $all $false $true 'Apply-Minimal' } 'INCOMPLETE' 'Preview error is reported as failure'
 Assert-Equal $script:Store.Count $entries 'Batch preview writes nothing'
 Assert-Equal $script:Tokens.Count 0 'Batch preview never prompts'
-Assert-Equal ($script:Lines[-1]) 'Apply-Minimal | will change 2 | unchanged 1 | skipped: needs admin 1, pinned 0, conflict 1, error 1' 'Batch summary'; $n++
+Assert-Equal ($script:Lines[-1]) 'Apply-Minimal | will change 2 | unchanged 1 | skipped: undone by you 0, needs admin 1, pinned 0, conflict 1, error 1' 'Batch summary'; $n++
 
 Reset; $script:Lines = @()
 $script:FailOn = { param($it, $v) $it.Name -ceq 'a' -and !(Test-IsJournal $it) }
@@ -229,6 +229,10 @@ Assert-Code { Invoke-FckBatch @($a, $b) $false $false 'Apply-Advanced' } 'INCOMP
 Assert-Equal (Get-BatchData 'a') 9 'Stale item not overwritten'
 Assert-Equal (Read-FckJournal $a) $null 'Stale item not journaled'
 Assert-Equal (Get-BatchData 'b') 1 'Other item applied'; $n++
+Reset
+[void](Invoke-FckTransaction $a); [void](Invoke-FckTransaction $a -Restore)
+Assert-Equal ((@(Get-FckBatchPlan @($a, $b) $false) | ForEach-Object State) -join ',') 'Kept,Change' 'Batch apply keeps values the user undid'
+Assert-Equal ((@(Get-FckBatchPlan @($a) $true) | ForEach-Object State) -join ',') 'Unchanged' 'Batch undo of a restored value is a no-op'; $n++
 Remove-Item Function:\Write-Host, Function:\Write-Warning
 
 Write-Host "Transactions: $n groups passed"
