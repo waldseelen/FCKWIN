@@ -23,6 +23,7 @@ Data comparisons are case-sensitive; any other Kind/Data raises `UNSUPPORTED_VAL
 | Operation | Contract |
 | :--- | :--- |
 | Audit / DryRun / History | Read-only. Prints impact, scope, risk, current value, backup status, pin state, and the would-be result. |
+| Interactive Menu (`-Menu` or 0-arg TTY) | Read-only dashboard (`lib/Menu.ps1`, lazy-loaded). Zero writes when browsing/quitting; delegates every write to existing v2 transaction/batch/guard functions with typed confirmation. Redirected stdin with no args falls back to Audit. |
 | Apply | Live = target → `Unchanged`. Live ≠ prior journal `After` while `Applied` → `CONFLICT`. Otherwise journal, write, verify → `Applied`. |
 | Undo | Requires a journal record. Live ≠ `After` → `CONFLICT`. Writes `Before`, verifies → `Restored`. Pinned items warn but proceed. |
 | Batch Apply / Undo | Items filtered by profile risk (Minimal = Low, Balanced = Low + Medium, Advanced = all) and optional module. Preview classifies each item as Change, Unchanged, Kept (journal `Restored`, Apply only), NeedsAdmin, Pinned (Undo only), Conflict or Error; one confirmation `Apply-<Profile>` / `Undo-<Profile>`; then per-item lock, live re-read (`CONFLICT` if changed since preview) and transaction. Any Error or failed item → `INCOMPLETE`. |

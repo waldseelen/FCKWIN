@@ -102,4 +102,30 @@ foreach ($c in @(@{ Verb = '-Apply'; Profile = 'minimal'; Token = 'Apply-Minimal
 }
 $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\lib\Launcher.ps1" '-Apply' '--profile' 'Balanced' '-Module' 'AI' '-DryRun' 2>&1 | Out-String
 Assert-True ($LASTEXITCODE -eq 0 -and $out -cmatch 'Apply-Balanced \| will change') 'Launcher passes a batch preview'
+
+# Menu tests: pure helpers (incl. tr-TR), static no-direct-write guard, redirected-stdin Audit fallback, quit smoke test.
+. "$root\lib\Batch.ps1"; . "$root\lib\Menu.ps1"
+Assert-True ((Resolve-FckMenuChoice '  i ' @('I','Q')) -ceq 'I') 'Menu choice normalizes i -> I under tr-TR'
+Assert-True ((Resolve-FckMenuChoice 'a' @('A','Q')) -ceq 'A') 'Menu choice accepts lowercase ASCII'
+Assert-True ((Resolve-FckMenuChoice '   ' @('A','Q')) -ceq '') 'Menu choice treats blank as empty'
+Assert-True ($null -eq (Resolve-FckMenuChoice 'Z' @('A','Q'))) 'Menu choice rejects unknown key'
+$fakeItems = @([pscustomobject]@{ Id='alpha_one'; Risk='Low' }, [pscustomobject]@{ Id='beta_two'; Risk='High' })
+Assert-True ((Resolve-FckMenuItem '2' $fakeItems).Id -ceq 'beta_two') 'Menu item resolves 1-based row number'
+Assert-True ((Resolve-FckMenuItem 'ALPHA_ONE' $fakeItems).Id -ceq 'alpha_one') 'Menu item resolves ordinal Id'
+Assert-True ($null -eq (Resolve-FckMenuItem '3' $fakeItems)) 'Menu item rejects out-of-range index'
+$fakePlan = @(
+    [pscustomobject]@{ Item=$fakeItems[0]; State='Change' },
+    [pscustomobject]@{ Item=$fakeItems[1]; State='Change' },
+    [pscustomobject]@{ Item=$fakeItems[0]; State='Unchanged' },
+    [pscustomobject]@{ Item=$fakeItems[1]; State='Kept' }
+)
+$sum = Get-FckMenuSummary $fakeItems $fakePlan
+Assert-True ($sum.Total -eq 4 -and $sum.AtTarget -eq 1 -and $sum.PendingMin -eq 1 -and $sum.PendingBal -eq 1 -and $sum.PendingAdv -eq 2 -and $sum.Kept -eq 1) 'Menu summary counts match plan'
+Assert-True (!(Select-String -Path "$root\lib\Menu.ps1" -Pattern 'Set-ItemProperty|Remove-ItemProperty|New-ItemProperty|sc\.exe|Register-ScheduledTask|Unregister-ScheduledTask|Remove-AppxPackage')) 'Menu has no direct write APIs'
+$menuCalls = 0
+Start-FckMenu (New-FckContext) @($actions | Where-Object Module -ceq 'AI') $null { param($p) $script:menuCalls++; 'Q' }
+Assert-True ($menuCalls -eq 1) "Menu smoke test quits cleanly on Q (calls=$menuCalls)"
+$out = '' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\fckwin.ps1" 2>&1 | Out-String
+Assert-True ($LASTEXITCODE -eq 0 -and $out -cmatch '=== Maintenance ===' -and $out -cnotmatch 'FCKWIN Dashboard') 'Zero-arg redirected stdin falls back to Audit'
+
 Write-Host "All tests passed ($($cases.Count) CLI cases)"

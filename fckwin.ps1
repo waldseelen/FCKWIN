@@ -129,8 +129,10 @@ function Start-Fck {
     }
     $ctx = New-FckContext
     if ($Guard) { Invoke-FckGuard $ctx $Guard; return }
+    $interactive = $Menu -or (!$modes.Count -and !$Action -and !$Module -and !$Package -and
+        $Profile -eq 'AuditOnly' -and ![Console]::IsInputRedirected)
     $banner = Join-Path $PSScriptRoot 'assets\fckwin-ascii.txt'
-    if (($Menu -or $Audit -or !$modes.Count) -and (Test-Path -LiteralPath $banner)) {
+    if (($interactive -or $Audit -or !$modes.Count) -and (Test-Path -LiteralPath $banner)) {
         Write-Host (Get-Content -LiteralPath $banner -Raw) -ForegroundColor Red
     }
     if ($Package) {
@@ -146,16 +148,26 @@ function Start-Fck {
         ($Profile -ne 'Balanced' -or $_.Risk -ne 'High')
     })
     if ($Action -and $items.Count -ne 1) { Stop-Fck UNKNOWN_ACTION $Action }
-    if ($Menu) {
-        $items | Format-Table Id,Module,Risk,Impact -Wrap | Out-Host
-        $choice = Read-Host 'Action ID (empty to quit)'
-        if (!$choice) { return }
-        $selected = @($items | Where-Object Id -eq $choice)
-        if ($selected.Count -ne 1) { Stop-Fck UNKNOWN_ACTION $choice }
-        $command = Read-Host 'Preview [default], Apply or Undo'
-        if ($command -notin 'Apply','Undo') { Show-FckAction $selected[0]; return }
-        if (Test-IsSystemAccount) { Stop-Fck SYSTEM_BLOCKED $choice }
-        Invoke-FckSelected $ctx $selected[0] ($command -eq 'Undo') $false
+    $showAudit = {
+        $failures = 0
+        foreach ($m in $ModuleRegistry) {
+            if ($Module -and $Module -ne $m.Name) { continue }
+            if (!$History -and !$Action) {
+                Write-Host "=== $($m.Name) ==="
+                try { Show-FckInventory $ctx $m.Name }
+                catch { Write-Warning $_.Exception.Message; $failures++ }
+            }
+            foreach ($item in $items) {
+                if ($item.Module -ne $m.Name) { continue }
+                try { Show-FckAction $item -History:$History }
+                catch { Write-Warning $_.Exception.Message; $failures++ }
+            }
+        }
+        if ($failures) { Stop-Fck INCOMPLETE "$failures checks failed." }
+    }
+    if ($interactive) {
+        . "$PSScriptRoot\lib\Menu.ps1"  # lazy load so SYSTEM Guard never loads UI code
+        Start-FckMenu $ctx $items $showAudit
         return
     }
     if ($batch) {
@@ -166,21 +178,7 @@ function Start-Fck {
     if ($Apply -or $Undo -or $Forget) {
         Invoke-FckSelected $ctx $items[0] ([bool]$Undo) ([bool]$DryRun) ([bool]$Forget); return
     }
-    $failures = 0
-    foreach ($m in $ModuleRegistry) {
-        if ($Module -and $Module -ne $m.Name) { continue }
-        if (!$History -and !$Action) {
-            Write-Host "=== $($m.Name) ==="
-            try { Show-FckInventory $ctx $m.Name }
-            catch { Write-Warning $_.Exception.Message; $failures++ }
-        }
-        foreach ($item in $items) {
-            if ($item.Module -ne $m.Name) { continue }
-            try { Show-FckAction $item -History:$History }
-            catch { Write-Warning $_.Exception.Message; $failures++ }
-        }
-    }
-    if ($failures) { Stop-Fck INCOMPLETE "$failures checks failed." }
+    & $showAudit
 }
 
 try { Start-Fck }

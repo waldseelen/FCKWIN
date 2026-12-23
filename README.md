@@ -29,7 +29,7 @@ Areas: Copilot, Recall, Click to Do and other Windows AI features; telemetry, CE
 
 ## Safety Model
 
-- **Audit by default.** With no operation, FCKWIN only reads. Audit and `-DryRun` write nothing: no registry, files, tasks or logs.
+- **Read-only by default.** Double-clicking `fckwin.bat` on an interactive terminal opens a read-only dashboard menu (`lib/Menu.ps1`) with live counts, profile batch, module browsing, history, adopt and guard controls. Piped stdin or `-Audit` prints pure read-only output. Audit, browsing and `-DryRun` write nothing: no registry, files, tasks or logs.
 - **Explicit changes only.** `-Apply` and `-Undo` need one `-Action`, one `-Package` or one risk `-Profile`, and a typed confirmation.
 - **Batch by profile.** `-Apply|-Undo -Profile Minimal|Balanced|Advanced` (optionally narrowed by `-Module`) previews every item, prints a summary, then asks once for `Apply-<Profile>` or `Undo-<Profile>`. Each item is still its own transaction, and one failure does not stop the rest (exit `1` if any item failed). Batch Apply leaves alone anything you deliberately undid; re-apply those with `-Action`. Batch Undo touches only items with a backup and skips items that local Group Policy may re-apply.
 - **Transaction per value.** Before writing, the prior value is journaled under `HKCU|HKLM\Software\FCKWIN\JournalV1`. The new value is re-read and verified.
@@ -44,6 +44,10 @@ Areas: Copilot, Recall, Click to Do and other Windows AI features; telemetry, CE
 ## Usage
 
 ```bat
+:: Interactive dashboard (default on a terminal with no arguments)
+fckwin.bat
+fckwin.bat -Menu
+
 :: Audit everything, or one module (read-only)
 fckwin.bat -Audit
 fckwin.bat -Audit -Module AI
